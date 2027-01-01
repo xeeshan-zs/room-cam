@@ -1,0 +1,187 @@
+// Runs the real Worker locally with a fake camera and a fake Telegram.  npm test
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import WebSocket from "ws";
+import { fakeCamera, frames, packFrame } from "./fake-camera.mjs";
+import { isArmed, msToNextSwitch } from "../src/schedule.js";
+
+const PORT = 8799, BASE = `http://127.0.0.1:${PORT}`;
+const PASSWORD = "test-password-only", TOKEN = "test-camera-token-0123456789";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, what, ms = 8000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) { const v = await fn(); if (v) return v; }
+  throw new Error(`Timed out: ${what}`);
+}
+const step = async (name, fn) => { await fn(); console.log(`ok  ${name}`); };
+
+const telegram = [];
+const bot = http.createServer((req, res) => {
+  const parts = [];
+  req.on("data", (d) => parts.push(d)).on("end", () => { telegram.push({ url: req.url, body: Buffer.concat(parts).toString("latin1") }); res.end("{}"); });
+}).listen(8798);
+
+const store = mkdtempSync(join(tmpdir(), "room-"));
+const vars = { VIEW_PASSWORD: PASSWORD, CAMERA_TOKEN: TOKEN, TELEGRAM_BOT_TOKEN: "1:test", TELEGRAM_CHAT_ID: "5", TELEGRAM_API: "http://127.0.0.1:8798" };
+const server = spawn("npx", ["wrangler", "dev", "--port", PORT, "--persist-to", store, ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])],
+  { shell: process.platform === "win32", detached: process.platform !== "win32", env: { ...process.env, CI: "1" } });
+let log = "";
+server.stdout.on("data", (d) => (log += d)); server.stderr.on("data", (d) => (log += d));
+
+let cookie = "";
+const call = (path, method = "GET", body, headers = {}) => fetch(BASE + path, {
+  method, body: body && JSON.stringify(body), headers: { Cookie: cookie, ...(method === "GET" ? {} : { Origin: BASE }), ...headers } });
+const state = async () => (await call("/api/state")).json();
+const clips = async () => (await call("/api/clips")).json();
+
+let failed = false;
+try {
+  await step("schedule handles midnight and time zones", () => {
+    const s = { mode: "auto", start: "23:00", end: "07:00", tz: "Asia/Karachi" };
+    assert.equal(isArmed(s, Date.UTC(2027, 0, 1, 18, 0)), true);    // 23:00 local
+    assert.equal(isArmed(s, Date.UTC(2027, 0, 1, 1, 59)), true);    // 06:59
+    assert.equal(isArmed(s, Date.UTC(2027, 0, 1, 2, 0)), false);    // 07:00
+    assert.equal(isArmed(s, Date.UTC(2027, 0, 1, 17, 59)), false);  // 22:59
+    assert.equal(msToNextSwitch(s, Date.UTC(2027, 0, 1, 17, 59)), 60000);
+  });
+  await until(() => fetch(BASE).then((r) => r.ok, () => false), "server start", 60000);
+
+  await step("nothing is open without logging in", async () => {
+    for (const p of ["/api/state", "/api/clips", "/api/clips/1/thumb"]) assert.equal((await call(p)).status, 401, p);
+    assert.equal((await call("/api/record", "POST", { on: true })).status, 401);
+    await assert.rejects(fakeCamera(BASE, "wrong-token"), /401/);
+  });
+  await step("login works, and other sites can't use it", async () => {
+    assert.equal((await call("/api/login", "POST", { password: "nope" })).status, 401);
+    const res = await call("/api/login", "POST", { password: PASSWORD });
+    assert.equal(res.status, 200);
+    const set = res.headers.get("set-cookie");
+    for (const flag of ["HttpOnly", "Secure", "SameSite=Strict"]) assert.ok(set.includes(flag));
+    cookie = set.split(";")[0];
+    assert.equal((await call("/api/state")).status, 200);
+    assert.equal((await call("/api/record", "POST", { on: true }, { Origin: "https://evil.example" })).status, 403);
+    const forged = cookie; cookie = `session=${Date.now() + 1e9}.${"0".repeat(64)}`;
+    assert.equal((await call("/api/state")).status, 401);
+    cookie = forged;
+  });
+
+  let cam = await fakeCamera(BASE, TOKEN);
+  await step("camera gets its settings and answers pings", async () => {
+    await until(() => cam.lines.some((l) => l.startsWith("C 0 0 3 0 0 14 ")), "settings line");
+    cam.send("ping");
+    await until(() => cam.lines.includes("pong"), "pong");
+    cam.send("S -50 100 48 20");
+    await until(async () => (await state()).health?.rssi === -50, "health");
+    assert.equal((await state()).online, true);
+  });
+
+  const viewer = new WebSocket(`${BASE.replace("http", "ws")}/ws/view`, { headers: { Cookie: cookie, Origin: BASE } });
+  const got = [];
+  viewer.on("message", (m, binary) => binary && got.push(m));
+  await new Promise((r) => viewer.on("open", r));
+  await step("live video reaches the viewer, and slow viewers skip frames", async () => {
+    viewer.send("live 1");
+    await until(() => cam.lines.at(-1).startsWith("C 1 "), "live on");
+    for (let i = 0; i < 6; i++) cam.send(packFrame(frames[i], 2, 1000 + i * 200));
+    await until(() => got.length === 3, "three frames");
+    await sleep(200);
+    assert.equal(got.length, 3);
+    assert.deepEqual(got[0].subarray(4), frames[0]);
+    for (let i = 0; i < 3; i++) viewer.send("k");
+    await sleep(100);
+    cam.send(packFrame(frames[6], 2, 3000));
+    await until(() => got.length === 4, "next frame");
+    assert.equal((await clips()).length, 0);
+  });
+
+  await step("movement is ignored while guarding is off", async () => {
+    cam.send(packFrame(frames[0], 1 | 4, 4000));
+    await sleep(200);
+    assert.equal((await clips()).length, 0);
+    assert.equal(telegram.length, 0);
+  });
+
+  await step("movement is saved with the seconds before it, and sends one alert", async () => {
+    assert.equal((await call("/api/settings", "PATCH", { mode: "on", tz: "Asia/Karachi" })).status, 200);
+    await until(() => cam.lines.at(-1).startsWith("C 1 1 "), "armed");
+    for (let i = 0; i < 5; i++) cam.send(packFrame(frames[i], 1, 10000 + i * 200, 1000 - i * 200));
+    cam.send(packFrame(frames[5], 1 | 2 | 4, 11000));
+    for (let i = 6; i < 40; i++) cam.send(packFrame(frames[i], 1 | 2, 10000 + i * 200));
+    cam.send("M 0");
+    const [clip] = await until(async () => { const c = await clips(); return c[0]?.frames === 40 && c; }, "clip");
+    assert.equal(clip.duration, 39 * 200);
+    assert.equal(clip.kind, "motion");
+    await until(() => telegram.length === 1, "alert");
+    assert.match(telegram[0].url, /sendPhoto$/);
+    const thumb = Buffer.from(await (await call(`/api/clips/${clip.id}/thumb`)).arrayBuffer());
+    assert.deepEqual(thumb, frames[5]);
+    const { count } = await (await call(`/api/clips/${clip.id}/chunks`)).json();
+    let n = 0;
+    for (let s = 0; s < count; s++) {
+      const b = Buffer.from(await (await call(`/api/clips/${clip.id}/chunks/${s}`)).arrayBuffer());
+      for (let o = 0; o < b.length; n++) { const len = b.readUInt32LE(o); assert.equal(b.readUInt32LE(o + 4), n * 200); assert.deepEqual(b.subarray(o + 8, o + 8 + len), frames[n]); o += 8 + len; }
+    }
+    assert.equal(n, 40);
+    assert.equal((await state()).storage.used, clip.bytes);
+    cam.send(packFrame(frames[1], 1 | 4, 60000)); cam.send("M 0");
+    await until(async () => (await clips()).length === 2, "second clip");
+    await sleep(200);
+    assert.equal(telegram.length, 1, "the cooldown should hold the second alert");
+  });
+
+  await step("manual recording, star and delete", async () => {
+    await call("/api/settings", "PATCH", { mode: "off" });
+    await call("/api/record", "POST", { on: true });
+    for (let i = 0; i < 10; i++) cam.send(packFrame(frames[i], 2, 90000 + i * 200));
+    await sleep(200);
+    await call("/api/record", "POST", { on: false });
+    const list = await clips();
+    assert.equal(list[0].kind, "manual");
+    assert.equal(list[0].frames, 10);
+    await call(`/api/clips/${list[0].id}`, "PATCH", { starred: true });
+    assert.equal((await clips())[0].starred, 1);
+    await call(`/api/clips/${list[0].id}`, "DELETE");
+    assert.equal((await clips()).length, 2);
+    assert.equal((await call(`/api/clips/${list[0].id}/chunks/0`)).status, 404);
+  });
+
+  await step("bad settings are refused", async () => {
+    for (const bad of [{ mode: "x" }, { sensitivity: 9 }, { start: "25:00" }, { tz: "Mars/Base" }, { mask: "zz" }, { __proto__x: 1 }, { keepDays: 0 }]) {
+      assert.equal((await call("/api/settings", "PATCH", bad)).status, 400, JSON.stringify(bad));
+    }
+  });
+
+  await step("a dropped camera shows as offline, and a new one takes over", async () => {
+    cam.terminate();
+    await until(async () => !(await state()).online, "offline");
+    cam = await fakeCamera(BASE, TOKEN);
+    const newer = await fakeCamera(BASE, TOKEN);
+    await until(() => cam.readyState >= WebSocket.CLOSING, "old one closed");
+    newer.lines.length = 0;
+    await call("/api/settings", "PATCH", { sensitivity: 4 });
+    await until(() => newer.lines.some((l) => l.startsWith("C 1 0 4 ")), "settings reach the new one");
+    await until(async () => (await state()).online, "online");
+    newer.close();
+  });
+
+  await step("password guessing is blocked", async () => {
+    let last;
+    for (let i = 0; i < 6; i++) last = await call("/api/login", "POST", { password: `guess${i}` });
+    assert.equal(last.status, 429);
+    assert.equal((await call("/api/login", "POST", { password: PASSWORD })).status, 429);
+  });
+  viewer.close();
+  console.log("\nAll tests passed");
+} catch (e) {
+  failed = true;
+  console.error(e, "\n--- server log ---\n", log.slice(-3000));
+} finally {
+  bot.close(); bot.closeAllConnections();
+  if (process.platform === "win32") spawn("taskkill", ["/pid", server.pid, "/t", "/f"]); else process.kill(-server.pid);
+  await sleep(500);
+  try { rmSync(store, { recursive: true, force: true }); } catch {}
+  process.exit(failed ? 1 : 0);
+}

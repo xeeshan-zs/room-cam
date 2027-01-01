@@ -1,0 +1,440 @@
+// Room camera, cloud version, for the GOOUUU ESP32-S3-CAM (N16R8).
+// Arduino IDE: ESP32S3 Dev Module, Flash 16MB, PSRAM "OPI PSRAM",
+// Partition Scheme "16M Flash (3MB APP/9.9MB FATFS)". Upload through the TTL USB-C port.
+//
+// The camera opens one secure WebSocket to your Worker. It sends video only while
+// someone is watching, or while it is guarding and something moves.
+
+#include <WiFi.h>
+#include <NetworkClientSecure.h>
+#include "esp_camera.h"
+#include "jpeg_decoder.h"
+#include "secrets.h"
+
+// ---------- timing ----------
+const uint32_t FRAME_GAP_MS    = 180;      // about 5 frames a second
+const uint32_t KEEP_RECORDING  = 15000;    // keep going this long after the last movement
+const uint32_t LEAVE_DELAY_MS  = 30000;    // time to leave the room after you turn guarding on
+const uint32_t PING_EVERY_MS   = 20000;
+const uint32_t SILENCE_LIMIT   = 65000;    // no answer for this long means the link is dead
+const uint32_t OFFLINE_RESTART = 600000;
+
+// ---------- motion picture: the 640x480 frame shrunk to 80x60 ----------
+const int MW = 80, MH = 60, CELLS_X = 16, CELLS_Y = 12;
+
+const uint8_t FLAG_RECORD = 1, FLAG_LIVE = 2, FLAG_ALERT = 4;
+
+// ---------- the seconds before the movement ----------
+const int PRE_SLOTS = 10;
+const size_t SLOT_BYTES = 60 * 1024;
+struct Slot { uint8_t* data; size_t len; uint32_t at; };
+Slot pre[PRE_SLOTS];
+int preNext = 0;
+
+struct Config {
+  int live = 0, armed = 0, sensitivity = 3, flip = 0, brightness = 0, quality = 14;
+  char mask[49] = "000000000000000000000000000000000000000000000000";
+} cfg;
+
+NetworkClientSecure net;
+bool online = false, gotConfig = false;
+uint32_t lastPing = 0, lastHeard = 0, lastStatus = 0, lastOnline = 0, nextTry = 0, retryGap = 2000;
+
+uint8_t* rgb = nullptr;      // shrunken frame
+float* background = nullptr; // what the room normally looks like
+uint8_t* packet = nullptr;   // outgoing WebSocket message
+const size_t PACKET_BYTES = 200 * 1024;
+
+int settle = 0, movingFrames = 0;
+uint32_t armedAt = 0, lastMotion = 0, lastFrame = 0;
+bool recording = false;
+uint32_t statFrames = 0, statSendMs = 0, statStart = 0;
+
+// ==================== camera ====================
+
+bool startCamera() {
+  camera_config_t c = {};
+  c.ledc_channel = LEDC_CHANNEL_0;
+  c.ledc_timer   = LEDC_TIMER_0;
+  c.pin_pwdn  = -1;
+  c.pin_reset = -1;
+  c.pin_xclk  = 15;
+  c.pin_sccb_sda = 4;
+  c.pin_sccb_scl = 5;
+  c.pin_d0 = 11;
+  c.pin_d1 = 9;
+  c.pin_d2 = 8;
+  c.pin_d3 = 10;
+  c.pin_d4 = 12;
+  c.pin_d5 = 18;
+  c.pin_d6 = 17;
+  c.pin_d7 = 16;
+  c.pin_vsync = 6;
+  c.pin_href  = 7;
+  c.pin_pclk  = 13;
+  c.xclk_freq_hz = 20000000;
+  c.pixel_format = PIXFORMAT_JPEG;
+  c.frame_size   = FRAMESIZE_XGA;          // sizes the buffers; the video itself is VGA
+  c.jpeg_quality = 14;
+  c.fb_count     = 2;
+  c.fb_location  = CAMERA_FB_IN_PSRAM;
+  c.grab_mode    = CAMERA_GRAB_LATEST;
+  esp_err_t err = esp_camera_init(&c);
+  if (err != ESP_OK) {
+    Serial.printf("Camera failed: 0x%x\n", err);
+    return false;
+  }
+  sensor_t* s = esp_camera_sensor_get();
+  s->set_framesize(s, FRAMESIZE_VGA);
+  return true;
+}
+
+void applyPicture() {
+  sensor_t* s = esp_camera_sensor_get();
+  s->set_vflip(s, cfg.flip);
+  s->set_hmirror(s, cfg.flip);
+  s->set_brightness(s, cfg.brightness);
+  s->set_quality(s, cfg.quality);
+  settle = 0;                              // the picture changed, so learn the room again
+}
+
+// ==================== motion ====================
+
+bool ignored(int x, int y) {
+  int cell = (y * CELLS_Y / MH) * CELLS_X + (x * CELLS_X / MW);
+  char h = cfg.mask[cell / 4];
+  int value = h <= '9' ? h - '0' : h - 'a' + 10;
+  return value & (8 >> (cell % 4));
+}
+
+bool sawMotion(camera_fb_t* fb) {
+  esp_jpeg_image_cfg_t jc = {};
+  jc.indata = fb->buf;
+  jc.indata_size = fb->len;
+  jc.outbuf = rgb;
+  jc.outbuf_size = MW * MH * 3;
+  jc.out_format = JPEG_IMAGE_FORMAT_RGB888;
+  jc.out_scale = JPEG_IMAGE_SCALE_1_8;
+  esp_jpeg_image_output_t out = {};
+  if (esp_jpeg_decode(&jc, &out) != ESP_OK || out.width != MW || out.height != MH) return false;
+
+  auto light = [](int i) { return (rgb[i * 3] + 2 * rgb[i * 3 + 1] + rgb[i * 3 + 2]) / 4.0f; };
+
+  if (settle < 15) {                       // about 3 seconds to learn the room
+    for (int i = 0; i < MW * MH; i++) {
+      background[i] = settle == 0 ? light(i) : background[i] * 0.7f + light(i) * 0.3f;
+    }
+    settle++;
+    movingFrames = 0;
+    return false;
+  }
+
+  // Remove the overall brightness change first, so clouds and auto exposure don't count.
+  float shift = 0;
+  for (int i = 0; i < MW * MH; i++) shift += light(i) - background[i];
+  shift /= MW * MH;
+
+  static const float THRESHOLD[] = { 34, 28, 22, 17, 13 };   // sensitivity 1 to 5
+  static const float SHARE[]     = { 0.040f, 0.025f, 0.015f, 0.008f, 0.004f };
+  float threshold = THRESHOLD[cfg.sensitivity - 1];
+  int changed = 0, watched = 0;
+  for (int y = 0; y < MH; y++) {
+    for (int x = 0; x < MW; x++) {
+      int i = y * MW + x;
+      float diff = light(i) - background[i] - shift;
+      background[i] += (light(i) - background[i]) * 0.06f;
+      if (ignored(x, y)) continue;
+      watched++;
+      if (fabsf(diff) > threshold) changed++;
+    }
+  }
+  if (watched == 0) return false;
+  float share = (float)changed / watched;
+  if (share > 0.75f) {                     // the whole picture changed: a light was switched
+    settle = 0;
+    return false;
+  }
+  movingFrames = share > SHARE[cfg.sensitivity - 1] ? movingFrames + 1 : 0;
+  return movingFrames >= 2;                // two frames in a row, so one noisy frame is ignored
+}
+
+// ==================== WebSocket ====================
+
+void dropLink(const char* why) {
+  Serial.printf("Cloud link closed: %s\n", why);
+  net.stop();
+  online = false;
+  recording = false;
+  nextTry = millis() + retryGap;
+  retryGap = min<uint32_t>(retryGap * 2, 30000);
+}
+
+// The protocol needs clients to send a mask. TLS already protects the data, so the mask is zero.
+bool sendMessage(uint8_t opcode, const uint8_t* head, size_t headLen, const uint8_t* body, size_t bodyLen) {
+  size_t len = headLen + bodyLen;
+  if (len + 14 > PACKET_BYTES) return true;
+  size_t n = 0;
+  packet[n++] = 0x80 | opcode;
+  if (len < 126) {
+    packet[n++] = 0x80 | len;
+  } else if (len < 65536) {
+    packet[n++] = 0x80 | 126;
+    packet[n++] = len >> 8;
+    packet[n++] = len;
+  } else {
+    packet[n++] = 0x80 | 127;
+    for (int shift = 56; shift >= 0; shift -= 8) packet[n++] = (uint64_t)len >> shift;
+  }
+  memset(packet + n, 0, 4);
+  n += 4;
+  if (headLen) memcpy(packet + n, head, headLen);
+  if (bodyLen) memcpy(packet + n + headLen, body, bodyLen);
+  n += len;
+
+  size_t sent = 0;
+  while (sent < n) {
+    size_t wrote = net.write(packet + sent, min<size_t>(n - sent, 8192));
+    if (wrote == 0) {
+      dropLink("couldn't send");
+      return false;
+    }
+    sent += wrote;
+  }
+  return true;
+}
+
+bool sendText(const char* text) {
+  return sendMessage(0x1, nullptr, 0, (const uint8_t*)text, strlen(text));
+}
+
+bool sendFrame(const uint8_t* jpeg, size_t len, uint32_t at, uint8_t flags) {
+  uint16_t age = min<uint32_t>((millis() - at) / 10, 65535);
+  uint8_t head[8] = { 1, flags, (uint8_t)age, (uint8_t)(age >> 8),
+                      (uint8_t)at, (uint8_t)(at >> 8), (uint8_t)(at >> 16), (uint8_t)(at >> 24) };
+  uint32_t t = millis();
+  bool ok = sendMessage(0x2, head, sizeof(head), jpeg, len);
+  statSendMs += millis() - t;
+  statFrames++;
+  return ok;
+}
+
+void handleText(const char* text) {
+  lastHeard = millis();
+  if (text[0] != 'C') return;              // "pong"
+  Config next;
+  if (sscanf(text, "C %d %d %d %d %d %d %48s", &next.live, &next.armed, &next.sensitivity,
+             &next.flip, &next.brightness, &next.quality, next.mask) != 7) return;
+  next.sensitivity = constrain(next.sensitivity, 1, 5);
+  next.quality = constrain(next.quality, 8, 40);
+  if (strlen(next.mask) != 48) return;
+
+  bool pictureChanged = !gotConfig || next.flip != cfg.flip || next.brightness != cfg.brightness || next.quality != cfg.quality;
+  // You only need time to leave if you turned it on just now, not after a power cut.
+  if (next.armed && !cfg.armed) {
+    armedAt = millis() + (gotConfig ? LEAVE_DELAY_MS : 0);
+    settle = 0;
+  }
+  if (!next.armed) recording = false;
+  cfg = next;
+  gotConfig = true;
+  if (pictureChanged) applyPicture();
+  Serial.printf("Settings: live %d, guarding %d, sensitivity %d\n", cfg.live, cfg.armed, cfg.sensitivity);
+}
+
+bool readExact(uint8_t* to, size_t len) {
+  uint32_t t = millis();
+  while (len) {
+    int got = net.read(to, len);
+    if (got > 0) {
+      to += got;
+      len -= got;
+    } else if (millis() - t > 5000 || !net.connected()) {
+      return false;
+    } else {
+      delay(2);
+    }
+  }
+  return true;
+}
+
+void readMessages() {
+  while (online && net.available() >= 2) {
+    uint8_t h[2];
+    if (!readExact(h, 2)) return dropLink("bad message");
+    size_t len = h[1] & 0x7f;
+    if (len == 126) {
+      uint8_t x[2];
+      if (!readExact(x, 2)) return dropLink("bad message");
+      len = (x[0] << 8) | x[1];
+    }
+    static uint8_t text[512];
+    if (len >= sizeof(text)) return dropLink("message too long");
+    if (!readExact(text, len)) return dropLink("bad message");
+    text[len] = 0;
+    uint8_t opcode = h[0] & 0x0f;
+    if (opcode == 0x1) handleText((const char*)text);
+    else if (opcode == 0x8) return dropLink("closed by the server");
+    else if (opcode == 0x9) sendMessage(0xA, nullptr, 0, text, len);
+  }
+}
+
+void connectCloud() {
+  Serial.printf("Connecting to %s\n", CLOUD_HOST);
+  net.useBuiltinCACertBundle();            // checks that this really is your server
+  net.setHandshakeTimeout(15);
+  net.setTimeout(10000);
+  if (!net.connect(CLOUD_HOST, 443)) return dropLink("couldn't connect");
+
+  uint8_t raw[16];
+  esp_fill_random(raw, sizeof(raw));
+  char key[25];
+  static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  int k = 0;
+  for (int i = 0; i < 15; i += 3) {
+    uint32_t v = (raw[i] << 16) | (raw[i + 1] << 8) | raw[i + 2];
+    for (int shift = 18; shift >= 0; shift -= 6) key[k++] = B64[(v >> shift) & 63];
+  }
+  key[k++] = B64[raw[15] >> 2];
+  key[k++] = B64[(raw[15] & 3) << 4];
+  key[k++] = '=';
+  key[k++] = '=';
+  key[k] = 0;
+
+  net.printf("GET /ws/camera HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+             "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\nAuthorization: Bearer %s\r\n\r\n",
+             CLOUD_HOST, key, CAMERA_TOKEN);
+
+  String status = net.readStringUntil('\n');
+  if (status.indexOf(" 101") < 0) {
+    status.trim();
+    Serial.printf("Server said: %s\n", status.c_str());
+    return dropLink(status.indexOf(" 401") > 0 ? "wrong CAMERA_TOKEN in secrets.h" : "not accepted");
+  }
+  while (true) {                           // skip the remaining headers
+    String line = net.readStringUntil('\n');
+    if (line.length() <= 1) break;
+  }
+  online = true;
+  lastHeard = lastPing = lastOnline = millis();
+  lastStatus = 0;
+  retryGap = 2000;
+  Serial.println("Connected to the cloud");
+}
+
+// ==================== main ====================
+
+void sendStatus() {
+  uint32_t span = max<uint32_t>(millis() - statStart, 1);
+  char text[64];
+  snprintf(text, sizeof(text), "S %d %lu %lu %lu", (int)WiFi.RSSI(), (unsigned long)(millis() / 1000),
+           (unsigned long)(statFrames * 10000ULL / span), (unsigned long)(statFrames ? statSendMs / statFrames : 0));
+  Serial.println(text);
+  sendText(text);
+  statFrames = statSendMs = 0;
+  statStart = millis();
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+  if (!psramFound()) {
+    Serial.println("PSRAM not found. Set Tools > PSRAM to OPI PSRAM and upload again.");
+    while (true) delay(1000);
+  }
+  rgb = (uint8_t*)malloc(MW * MH * 3);
+  background = (float*)ps_malloc(MW * MH * sizeof(float));
+  packet = (uint8_t*)ps_malloc(PACKET_BYTES);
+  bool memoryOk = rgb && background && packet;
+  for (Slot& slot : pre) {
+    slot = { (uint8_t*)ps_malloc(SLOT_BYTES), 0, 0 };
+    memoryOk = memoryOk && slot.data;
+  }
+  if (!memoryOk || !startCamera()) {
+    Serial.println("Start-up failed. Check the camera ribbon. Restarting in 10 s...");
+    delay(10000);
+    ESP.restart();
+  }
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  WiFi.setSleep(false);
+  WiFi.setTxPower(WIFI_POWER_11dBm);       // steadier on USB power; plenty for one room
+  lastOnline = millis();
+}
+
+void loop() {
+  uint32_t now = millis();
+
+  if (!online) {
+    if (now - lastOnline > OFFLINE_RESTART) ESP.restart();
+    if (WiFi.status() == WL_CONNECTED && (int32_t)(now - nextTry) >= 0) connectCloud();
+    else delay(50);
+    return;
+  }
+
+  lastOnline = now;
+  if (!net.connected()) return dropLink("lost");
+  readMessages();
+  if (!online) return;
+  if (millis() - lastHeard > SILENCE_LIMIT) return dropLink("no answer");
+  if (millis() - lastPing > PING_EVERY_MS) {
+    lastPing = millis();
+    if (!sendText("ping")) return;
+  }
+  bool busy = cfg.live || recording;
+  if (lastStatus == 0 || millis() - lastStatus > (busy ? 10000 : 300000)) {
+    lastStatus = millis();
+    sendStatus();
+    if (!online) return;
+  }
+
+  bool guarding = cfg.armed && (int32_t)(millis() - armedAt) >= 0;
+  if (!cfg.live && !guarding) {
+    delay(20);
+    return;
+  }
+  if (millis() - lastFrame < FRAME_GAP_MS) {
+    delay(2);
+    return;
+  }
+  lastFrame = millis();
+
+  camera_fb_t* fb = esp_camera_fb_get();
+  if (!fb) {
+    Serial.println("Frame capture failed");
+    delay(100);
+    return;
+  }
+  uint32_t at = millis();
+  uint8_t flags = cfg.live ? FLAG_LIVE : 0;
+
+  if (guarding && sawMotion(fb)) {
+    lastMotion = at;
+    if (!recording) {
+      Serial.println("Movement: recording");
+      recording = true;
+      flags |= FLAG_ALERT;
+      for (int i = 0; i < PRE_SLOTS && online; i++) {     // oldest first
+        Slot& slot = pre[(preNext + i) % PRE_SLOTS];
+        if (slot.len && at - slot.at < 4000) sendFrame(slot.data, slot.len, slot.at, FLAG_RECORD);
+        slot.len = 0;
+      }
+    }
+  }
+  if (recording && at - lastMotion > KEEP_RECORDING) {
+    Serial.println("Quiet again: recording saved");
+    recording = false;
+    if (online) sendText("M 0");
+  }
+  if (recording) flags |= FLAG_RECORD;
+
+  if (online && flags) sendFrame(fb->buf, fb->len, at, flags);
+  if (guarding && !recording && fb->len <= SLOT_BYTES) {
+    Slot& slot = pre[preNext];
+    memcpy(slot.data, fb->buf, fb->len);
+    slot.len = fb->len;
+    slot.at = at;
+    preNext = (preNext + 1) % PRE_SLOTS;
+  }
+  esp_camera_fb_return(fb);
+}

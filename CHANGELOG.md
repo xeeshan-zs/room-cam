@@ -1,0 +1,16 @@
+# Changelog
+
+Every update to the project is listed here, newest first.
+
+## 1.0.0 (1 January 2027)
+
+First version.
+
+- Live video from anywhere, through a free Cloudflare Worker
+- Guarding: off, on a schedule, or on
+- Motion detection on the camera, with the two seconds before the movement included
+- Recordings kept for 7 days by default, oldest deleted first when storage is full
+- Telegram photo alerts, and a message if the camera goes offline while guarding
+- Installable app: day timeline, player, stars, MP4 export, photos, zoom, areas to ignore
+- Login limits, signed sessions, and a separate secret token for the camera
+- `npm run setup` for first-time setup, and `npm test` for the server

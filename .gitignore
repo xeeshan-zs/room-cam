@@ -1,0 +1,15 @@
+# Wi-Fi password and camera token
+secrets.h
+.dev.vars*
+.env*
+
+# Installed or generated
+node_modules/
+.wrangler/
+build/
+
+# Editors and systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
