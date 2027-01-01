@@ -78,6 +78,15 @@ npm test          # runs the real Worker with a fake camera and a fake Telegram
 npm run deploy    # publishes your changes
 ```
 
+### Automatic deploys
+
+Each push to `main` that changes `worker/` is tested and then published by GitHub Actions. To switch it on, add two secrets in the repository under **Settings > Secrets and variables > Actions**:
+
+- `CLOUDFLARE_API_TOKEN`: in Cloudflare, go to **My Profile > API Tokens > Create Token** and use the **Edit Cloudflare Workers** template
+- `CLOUDFLARE_ACCOUNT_ID`: shown by `npx wrangler whoami`
+
+Passwords set by `npm run setup` stay in Cloudflare and aren't touched. Camera code still needs a USB upload from Arduino IDE.
+
 | Folder | What's in it |
 | --- | --- |
 | `room_camera_cloud/` | Camera code |

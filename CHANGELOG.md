@@ -2,6 +2,10 @@
 
 Every update to the project is listed here, newest first.
 
+## 1.3.0 (1 January 2027)
+
+- GitHub Actions tests each pushed change to the server or app, then deploys it to Cloudflare.
+
 ## 1.2.1 (1 January 2027)
 
 - The app notices within about a minute and a half when the camera loses power, instead of still saying "Online".
