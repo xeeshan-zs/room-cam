@@ -2,9 +2,9 @@
 
 A security camera for one room, built from an ESP32-S3-CAM board and Cloudflare's free plan. Watch live from anywhere, save movement for a week, and get a photo on Telegram when something moves. No PC left on at home, no port forwarding, no monthly cost.
 
-![The app with guarding off, guarding on, recordings and the player](docs/app.png)
+![The app in light and dark themes, with recordings and the player](docs/app.png)
 
-The app follows the room: bright when guarding is off, lights-out dark when it's on.
+The glass picks up soft colours from the live picture. Choose a light or dark theme, or Auto, which goes dark while the camera is guarding.
 
 ## What it does
 
@@ -15,6 +15,7 @@ The app follows the room: bright when guarding is off, lights-out dark when it's
 - **Telegram alerts** with a photo, plus a warning if the camera goes offline while guarding
 - **Recordings** on a day timeline, with fast playback, stars, and MP4 export
 - **Areas to ignore**, such as a fan or a curtain
+- **Guide** built into the app
 - **Installable** on Android, iPhone and desktop
 
 ## How it works
@@ -63,6 +64,7 @@ Recordings use the 5 GB that Cloudflare's free plan gives Durable Objects. The a
 ## Security
 
 - Secrets live in Cloudflare and in `secrets.h`, which is in `.gitignore`. Never commit that file.
+- Change the password in the app under **Settings > Password**. If you forget it, run `npx wrangler secret put VIEW_PASSWORD` in `worker/` and enter a new one.
 - The app needs a password, blocks an address after 5 wrong tries, and only accepts requests from itself.
 - The camera checks the server's certificate and uses its own secret token.
 - Video is encrypted on the way, but it isn't end-to-end encrypted: whoever controls your Cloudflare account can see it.

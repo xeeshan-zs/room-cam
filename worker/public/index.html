@@ -3,10 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#dbe6ea">
+  <meta name="theme-color" content="#d5e2e8">
+  <meta name="description" content="Live view, recordings and alerts from a room camera.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Room camera</title>
+  <script src="/theme.js"></script>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/192.png">
   <link rel="apple-touch-icon" href="/icons/192.png">
@@ -15,47 +17,69 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <form id="login" class="login" hidden>
-    <img src="/icons/192.png" alt="" width="72" height="72">
-    <h1>Room camera</h1>
-    <input type="text" name="username" autocomplete="username" value="room" hidden>
-    <label for="password">Password</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required>
-    <p id="login-error" class="error" role="alert"></p>
-    <button class="primary">Log in</button>
-  </form>
+  <!-- The colours behind the glass. While live video plays, they come from the room itself. -->
+  <div class="glow" aria-hidden="true"><canvas id="glow" width="12" height="9"></canvas></div>
+
+  <div id="login" class="login" hidden>
+    <form id="login-form" class="glass login-card">
+      <img src="/icons/192.png" alt="" width="64" height="64">
+      <h1>Room camera</h1>
+      <p class="quiet">Log in to see your room.</p>
+      <input type="text" name="username" autocomplete="username" value="room" hidden>
+      <label for="password">Password</label>
+      <div class="field"><input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="button" class="reveal" data-for="password" aria-label="Show password"></button></div>
+      <p id="login-error" class="error" role="alert"></p>
+      <button class="primary">Log in</button>
+    </form>
+    <p class="credit">Built by <a href="https://github.com/xeeshan-zs" target="_blank" rel="noopener">Muhammad Zeeshan Sarfraz</a></p>
+  </div>
 
   <div id="app" hidden>
-    <header class="top">
-      <h1 id="room-name"></h1>
-      <p id="status" class="status" role="status"></p>
+    <div class="bar">
+    <header class="top glass">
+      <div class="who">
+        <h1 id="room-name"></h1>
+        <p id="status" class="status" role="status"></p>
+      </div>
+      <button id="theme" class="round" aria-label="Change theme"></button>
     </header>
+    <nav class="tabs" aria-label="Pages">
+      <a href="#live" data-icon="live">Live</a>
+      <a href="#recordings" data-icon="film">Recordings</a>
+      <a href="#guide" data-icon="guide" class="wide-only">Guide</a>
+      <a href="#about" data-icon="about" class="wide-only">About</a>
+      <a href="#settings" data-icon="tune">Settings</a>
+    </nav>
+    </div>
 
     <main>
       <section id="live" class="page" aria-label="Live">
-        <div class="stage" id="stage">
-          <canvas id="video" width="640" height="480" aria-label="Live video"></canvas>
-          <div class="stage-note" id="stage-cover"><p id="stage-note"></p><button id="power-on" class="lamp-button" hidden>Turn on</button></div>
-          <span id="rec-badge" class="rec-badge" hidden>Recording</span>
-          <span id="fps" class="fps"></span>
-        </div>
-        <div class="live-side">
-          <div class="actions">
+        <div class="view">
+          <div class="stage" id="stage">
+            <canvas id="video" width="640" height="480" aria-label="Live video"></canvas>
+            <div class="stage-note" id="stage-cover"><p id="stage-note"></p><button id="power-on" class="lamp-button" hidden>Turn on</button></div>
+            <span id="rec-badge" class="badge rec" hidden>Recording</span>
+            <span id="fps" class="badge fps"></span>
+          </div>
+          <div class="dock glass">
             <button id="photo" data-icon="photo">Photo</button>
             <button id="record" data-icon="record" aria-pressed="false">Record</button>
             <button id="full" data-icon="full">Full screen</button>
             <button id="power" data-icon="power">Turn off</button>
           </div>
-          <div class="guard">
+        </div>
+        <div class="side">
+          <div class="guard glass">
             <h2 id="guard-title"></h2>
-            <p id="guard-text"></p>
+            <p id="guard-text" class="quiet"></p>
             <div class="segment" role="radiogroup" aria-label="Guarding" id="mode">
               <button role="radio" data-mode="off">Off</button>
               <button role="radio" data-mode="auto">Schedule</button>
               <button role="radio" data-mode="on">On</button>
             </div>
           </div>
-          <div class="today">
+          <div class="today glass">
             <h2>Today</h2>
             <div id="today-strip" class="strip"></div>
             <p id="today-text" class="quiet"></p>
@@ -64,29 +88,28 @@
       </section>
 
       <section id="recordings" class="page" aria-label="Recordings" hidden>
-        <div id="days" class="days" role="radiogroup" aria-label="Day"></div>
-        <div id="day-strip" class="strip big"></div>
+        <div class="glass timeline">
+          <div id="days" class="days" role="radiogroup" aria-label="Day"></div>
+          <div id="day-strip" class="strip big"></div>
+        </div>
         <div class="list-head">
-          <h2 id="day-title"></h2>
-          <label class="check"><input type="checkbox" id="only-starred"> Starred only</label>
+          <div><h2 id="day-title"></h2><p id="day-sum" class="quiet"></p></div>
+          <button id="only-starred" class="chip" data-icon="star" aria-pressed="false">Starred</button>
         </div>
         <ul id="clips" class="clips"></ul>
-        <p id="no-clips" class="empty"></p>
+        <p id="no-clips" class="empty glass"></p>
       </section>
 
+      <section id="guide" class="page reading" aria-label="Guide" hidden></section>
+      <section id="about" class="page reading" aria-label="About" hidden></section>
       <section id="settings" class="page" aria-label="Settings" hidden></section>
     </main>
-
-    <nav class="tabs" aria-label="Pages">
-      <a href="#live" data-icon="live">Live</a>
-      <a href="#recordings" data-icon="film">Recordings</a>
-      <a href="#settings" data-icon="tune">Settings</a>
-    </nav>
   </div>
 
   <dialog id="player" class="player" aria-label="Recording"></dialog>
-  <dialog id="zones" class="zones" aria-label="Areas to ignore"></dialog>
-  <dialog id="confirm" class="confirm"></dialog>
+  <dialog id="zones" class="sheet wide" aria-label="Areas to ignore"></dialog>
+  <dialog id="confirm" class="sheet"></dialog>
+  <div id="peek" class="peek glass" hidden><img alt="" width="128" height="96"><span></span></div>
   <div id="toast" class="toast" role="status"></div>
 </body>
 </html>

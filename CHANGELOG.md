@@ -2,6 +2,15 @@
 
 Every update to the project is listed here, newest first.
 
+## 1.4.0 (2 January 2027)
+
+- New glass look. The colours behind the panels come from the live picture of the room.
+- Light and dark themes with a button in the header, or Auto, which turns dark while guarding.
+- Guide page with everyday help and fixes, and an About page.
+- Change the password in Settings. Other devices are logged out. A forgotten one can still be reset from the computer.
+- Slide along the day strip to preview recordings. On a keyboard, L, R, G and S change page and D changes the theme.
+- Login limits now also hold when many guesses are sent at once.
+
 ## 1.3.0 (1 January 2027)
 
 - GitHub Actions tests each pushed change to the server or app, then deploys it to Cloudflare.

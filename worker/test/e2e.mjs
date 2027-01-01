@@ -194,11 +194,25 @@ try {
     newer.close();
   });
 
+  await step("the password can be changed, and other devices are logged out", async () => {
+    const old = cookie, next = "a-brand-new-password";
+    assert.equal((await call("/api/password", "POST", { current: "wrong", next })).status, 403);
+    assert.equal((await call("/api/password", "POST", { current: PASSWORD, next: "short" })).status, 400);
+    const res = await call("/api/password", "POST", { current: PASSWORD, next });
+    assert.equal(res.status, 200);
+    cookie = res.headers.get("set-cookie").split(";")[0];
+    assert.equal((await call("/api/state")).status, 200);
+    const fresh = cookie; cookie = old;
+    assert.equal((await call("/api/state")).status, 401, "the old session should stop working");
+    assert.equal((await call("/api/login", "POST", { password: PASSWORD })).status, 401, "the old password too");
+    assert.equal((await call("/api/login", "POST", { password: next })).status, 200);
+    cookie = fresh;
+  });
+
   await step("password guessing is blocked", async () => {
-    let last;
-    for (let i = 0; i < 6; i++) last = await call("/api/login", "POST", { password: `guess${i}` });
-    assert.equal(last.status, 429);
-    assert.equal((await call("/api/login", "POST", { password: PASSWORD })).status, 429);
+    const all = await Promise.all([...Array(20)].map((_, i) => call("/api/login", "POST", { password: `guess${i}` })));
+    assert.equal(all.filter((r) => r.status === 401).length, 5, "only five guesses get checked, even at once");
+    assert.equal((await call("/api/login", "POST", { password: "a-brand-new-password" })).status, 429);
   });
   viewer.close();
   console.log("\nAll tests passed");

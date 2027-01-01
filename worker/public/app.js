@@ -1,12 +1,41 @@
 import { $, h, icon, api, ask, attempt, ago, clock, dayStart, length, longDay, saveFile, size, stamp, toast } from "./ui.js";
 import { Live } from "./live.js";
 import { Player } from "./player.js";
+import { buildAbout, buildGuide } from "./pages.js";
 
 const DAY = 86400000;
 let state = null, clips = [], day = dayStart(Date.now()), installEvent = null, wakeLock = null;
 const live = new Live(), player = new Player();
 
 for (const el of document.querySelectorAll("[data-icon]")) el.prepend(icon(el.dataset.icon));
+document.addEventListener("click", (e) => {        // show or hide a password
+  const button = e.target.closest(".reveal");
+  if (!button) return;
+  const input = $(button.dataset.for), show = input.type === "password";
+  input.type = show ? "text" : "password";
+  button.replaceChildren(icon(show ? "hide" : "eye"));
+  button.setAttribute("aria-label", show ? "Hide password" : "Show password");
+});
+for (const el of document.querySelectorAll(".reveal")) el.append(icon("eye"));
+
+// ---------- theme ----------
+function renderTheme() {
+  const dark = theme.now === "dark";
+  $("theme").replaceChildren(icon(dark ? "sun" : "moon"));
+  $("theme").setAttribute("aria-label", dark ? "Use light theme" : "Use dark theme");
+  $("theme").title = dark ? "Light theme" : "Dark theme";
+  const pick = document.querySelector("#theme-pick");
+  if (pick) choosePart(pick, ["light", "dark", "auto"].indexOf(theme.choice));
+}
+$("theme").addEventListener("click", () => theme.toggle($("theme")));
+addEventListener("theme", renderTheme);
+
+// Moves the light in a three-part control.
+function choosePart(segment, index) {
+  segment.style.setProperty("--pick", index);
+  [...segment.children].forEach((b, i) => b.setAttribute("aria-checked", String(i === index)));
+}
+renderTheme();
 
 // ==================== start and log in ====================
 
@@ -32,7 +61,7 @@ function showLogin(message = "") {
   $("login-error").textContent = message;
 }
 addEventListener("logged-out", () => showLogin());
-$("login").addEventListener("submit", async (e) => {
+$("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("login-error").textContent = "";
   try {
@@ -44,9 +73,12 @@ $("login").addEventListener("submit", async (e) => {
 
 // ==================== pages ====================
 
+const PAGES = ["live", "recordings", "guide", "about", "settings"];
 function route() {
-  const page = ["live", "recordings", "settings"].find((p) => `#${p}` === location.hash) || "live";
-  for (const p of ["live", "recordings", "settings"]) $(p).hidden = p !== page;
+  const page = PAGES.find((p) => `#${p}` === location.hash) || "live";
+  for (const p of PAGES) $(p).hidden = p !== page;
+  if (page === "guide") buildGuide();
+  if (page === "about") buildAbout();
   for (const a of document.querySelectorAll(".tabs a")) {
     if (a.hash === `#${page}`) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
@@ -55,7 +87,17 @@ function route() {
   if (page === "recordings") renderRecordings();
   scrollTo(0, 0);
 }
-addEventListener("hashchange", route);
+addEventListener("hashchange", () => {
+  if ($("app").hidden) return;
+  if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(route); else route();
+});
+// On a keyboard: L, R, G and S change page, D changes the theme.
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || $("app").hidden || e.target.closest("input, select, dialog")) return;
+  const page = { l: "live", r: "recordings", g: "guide", s: "settings" }[e.key.toLowerCase()];
+  if (page) location.hash = page;
+  if (e.key.toLowerCase() === "d") theme.toggle($("theme"));
+});
 
 // ==================== live updates ====================
 
@@ -63,7 +105,10 @@ live.addEventListener("message", ({ detail }) => {
   if (detail.type === "state") { state = detail; render(); }
   if (detail.type === "clip") loadClips();
 });
-live.addEventListener("down", () => { $("stage-cover").hidden = false; $("stage-note").textContent = "Reconnecting"; });
+live.addEventListener("down", () => {
+  // Shows the login page if this device was logged out.
+  api("/api/state").catch(() => {});
+  $("stage-cover").hidden = false; $("stage-note").textContent = "Reconnecting"; });
 live.addEventListener("playing", () => renderStage());
 live.addEventListener("tick", () => {
   renderStage();
@@ -96,13 +141,13 @@ function niceTime(hhmm) { const d = new Date(); d.setHours(+hhmm.slice(0, 2), +h
 
 function render() {
   const s = state.settings;
-  document.documentElement.dataset.guard = state.armed ? "on" : "off";
-  document.querySelector('meta[name="theme-color"]').content = state.armed ? "#17233b" : "#dbe6ea";
+  theme.guard(state.armed, $("mode"));
   $("room-name").textContent = s.name;
   $("status").classList.toggle("ok", state.online);
   $("status").textContent = state.online && !s.power ? "Camera off" : state.online ? (state.health?.rssi ? `Online, ${signal(state.health.rssi)} signal` : "Online") : "Offline";
 
-  for (const b of $("mode").children) { b.setAttribute("aria-checked", String(b.dataset.mode === s.mode)); b.disabled = !s.power; }
+  choosePart($("mode"), ["off", "auto", "on"].indexOf(s.mode));
+  for (const b of $("mode").children) b.disabled = !s.power;
   const photo = s.alerts && state.telegram ? " You'll get a photo on Telegram." : "";
   $("guard-title").textContent = state.armed ? "Guarding" : "Not guarding";
   $("guard-text").textContent = !s.power ? (s.mode === "off" ? "The camera is off." : "Guarding starts again when you turn the camera on.")
@@ -124,6 +169,7 @@ $("mode").addEventListener("click", async (e) => {
   const mode = e.target.closest("button")?.dataset.mode;
   if (!mode || mode === state.settings.mode) return;
   const was = state.armed;
+  navigator.vibrate?.(12);
   await change({ mode });
   if (!was && state.armed) toast("You have 30 seconds to leave the room.");
 });
@@ -175,15 +221,30 @@ function strip(el, from, list) {
   if (from === dayStart(Date.now())) parts.push(h("div", { class: "now", style: `left:${((Date.now() - from) / DAY) * 100}%` }));
   for (const hour of [0, 6, 12, 18, 24]) {
     const at = new Date(from); at.setHours(hour % 24);
-    parts.push(h("span", { class: `hour${hour === 24 ? " last" : ""}`, style: `left:${pct(hour * 60)}%` }, new Intl.DateTimeFormat(undefined, { hour: "numeric" }).format(at)));
+    parts.push(h("span", { class: `hour${hour === 24 ? " last" : hour === 0 ? " first" : ""}`, style: `left:${pct(hour * 60)}%` }, new Intl.DateTimeFormat(undefined, { hour: "numeric" }).format(at)));
   }
   el.replaceChildren(...parts);
   el.setAttribute("role", "img");
   el.setAttribute("aria-label", `${list.length} recordings between midnight and midnight`);
-  el.onclick = (e) => {
+  const nearest = (e) => {
     const r = el.getBoundingClientRect(), t = from + ((e.clientX - r.left) / r.width) * DAY;
-    const nearest = list.reduce((best, c) => (!best || Math.abs(c.started - t) < Math.abs(best.started - t) ? c : best), null);
-    if (nearest) openClip(nearest, list);
+    return list.reduce((best, c) => (!best || Math.abs(c.started - t) < Math.abs(best.started - t) ? c : best), null);
+  };
+  const hide = () => { $("peek").hidden = true; el.querySelector(".near")?.classList.remove("near"); };
+  el.onclick = (e) => { hide(); const c = nearest(e); if (c) openClip(c, list); };
+  el.onpointerleave = el.onpointercancel = hide;
+  el.onpointermove = (e) => {                       // preview the nearest recording
+    const c = nearest(e);
+    if (!c) return;
+    const mark = el.querySelectorAll(".mark")[list.indexOf(c)], r = mark.getBoundingClientRect(), peek = $("peek");
+    el.querySelector(".near")?.classList.remove("near");
+    mark.classList.add("near");
+    const src = `/api/clips/${c.id}/thumb`;
+    if (peek.firstElementChild.getAttribute("src") !== src) peek.firstElementChild.src = src;
+    peek.lastElementChild.textContent = clock(c.started);
+    peek.hidden = false;
+    peek.style.left = `${Math.min(innerWidth - 80, Math.max(80, r.left + r.width / 2))}px`;
+    peek.style.top = `${el.getBoundingClientRect().top - 10}px`;
   };
 }
 
@@ -222,10 +283,11 @@ function renderRecordings() {
     new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(d), h("b", {}, String(new Date(d).getDate())))));
   $("days").scrollLeft = scroll || $("days").scrollWidth;
 
-  const all = onDay(day), starred = $("only-starred").checked;
+  const all = onDay(day), starred = $("only-starred").getAttribute("aria-pressed") === "true";
   const list = starred ? all.filter((c) => c.starred) : all;
   strip($("day-strip"), day, list);
   $("day-title").textContent = day === today ? "Today" : longDay(day);
+  $("day-sum").textContent = list.length ? `${count(list.length)}, ${length(list.reduce((n, c) => n + c.duration, 0))} in total` : "";
   $("no-clips").textContent = list.length ? "" : starred ? "No starred recordings on this day." : day === today && !state.armed
     ? "Nothing today. Turn guarding on and movement will be saved here." : "Nothing moved while the camera was guarding.";
   $("clips").replaceChildren(...list.map((c) => h("li", {},
@@ -238,7 +300,11 @@ function renderRecordings() {
       loadClips();
     }) }))));
 }
-$("only-starred").addEventListener("change", renderRecordings);
+$("only-starred").addEventListener("click", (e) => {
+  const b = e.currentTarget;
+  b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+  renderRecordings();
+});
 
 // ==================== settings page ====================
 
@@ -251,13 +317,21 @@ const choose = (key, options, parse = String) => {
   el.value = String(state.settings[key]);
   return el;
 };
-const slider = (key, min, max) => h("input", { type: "range", min, max, step: 1, value: state.settings[key], onchange: (e) => change({ [key]: Number(e.target.value) }) });
+const slider = (key, min, max) => {
+  const fill = (el) => el.style.setProperty("--at", `${((el.value - min) / (max - min)) * 100}%`);
+  const el = h("input", { type: "range", min, max, step: 1, value: state.settings[key], oninput: (e) => fill(e.target), onchange: (e) => change({ [key]: Number(e.target.value) }) });
+  fill(el);
+  return el;
+};
 const time = (key) => h("input", { type: "time", value: state.settings[key], onchange: (e) => e.target.value && change({ [key]: e.target.value }) });
-const group = (title, ...children) => h("div", { class: "group" }, h("h2", {}, title), ...children.filter(Boolean));
+const group = (title, ...children) => h("div", { class: "group glass" }, h("h2", {}, title), ...children.filter(Boolean));
 
 function buildSettings() {
   if (!state) return;
+  const look = h("div", { class: "segment", id: "theme-pick", role: "radiogroup", "aria-label": "Theme" },
+    ...[["light", "Light"], ["dark", "Dark"], ["auto", "Auto"]].map(([v, t]) => h("button", { role: "radio", onclick: (e) => theme.set(v, e.currentTarget) }, t)));
   $("settings").replaceChildren(
+    group("Theme", look, h("p", { class: "quiet", style: "margin-top:.7rem" }, "Auto is light, and turns dark while the camera is guarding.")),
     group("Schedule",
       row("Start guarding", "Used when guarding is set to Schedule", time("start")),
       row("Stop guarding", null, time("end"))),
@@ -279,6 +353,10 @@ function buildSettings() {
       row("Keep recordings for", "Starred ones stay until you delete them", choose("keepDays", [[1, "1 day"], [3, "3 days"], [7, "7 days"], [14, "14 days"], [30, "30 days"]], Number))),
     group("Camera", h("dl", { class: "facts", id: "health" }),
       row("Room name", null, h("input", { type: "text", maxLength: 40, value: state.settings.name, onchange: (e) => e.target.value.trim() && change({ name: e.target.value.trim() }) }))),
+    group("Password", passwordForm()),
+    h("div", { class: "group glass phone-only" }, h("h2", {}, "Help"), h("div", { class: "links" },
+      h("a", { href: "#guide" }, icon("guide"), "Guide", icon("more")),
+      h("a", { href: "#about" }, icon("about"), "About", icon("more")))),
     group("This app",
       installEvent || matchMedia("(display-mode: standalone)").matches || navigator.standalone ? null
         : h("p", { class: "quiet" }, "To install it, open your browser's menu and choose Add to Home screen."),
@@ -286,6 +364,29 @@ function buildSettings() {
         installEvent ? h("button", { class: "primary", onclick: install }, "Install app") : null,
         h("button", { class: "plain", onclick: attempt(async () => { await api("/api/logout", "POST", {}); showLogin(); }) }, "Log out"))));
   renderHealth();
+  renderTheme();
+}
+
+function passwordForm() {
+  const box = (id, label, hint) => [h("label", { htmlFor: id }, label),
+    h("div", { class: "field" }, h("input", { id, type: "password", required: true, autocomplete: id === "old-pass" ? "current-password" : "new-password", ...hint }),
+      h("button", { type: "button", class: "reveal", "data-for": id, "aria-label": "Show password", icon: "eye" }))];
+  const error = h("p", { class: "error", role: "alert" });
+  const form = h("form", { class: "stack", onsubmit: async (e) => {
+    e.preventDefault();
+    error.textContent = "";
+    const button = form.querySelector(".primary");
+    button.disabled = true;
+    try {
+      await api("/api/password", "POST", { current: $("old-pass").value, next: $("new-pass").value });
+      form.reset();
+      toast("Password changed. Other devices are logged out.");
+    } catch (err) { error.textContent = err.message; }
+    button.disabled = false;
+  } }, h("input", { type: "text", name: "username", autocomplete: "username", value: "room", hidden: true }),
+  ...box("old-pass", "Current password", {}), ...box("new-pass", "New password", { minLength: 10, placeholder: "10 or more characters" }),
+  error, h("div", {}, h("button", { class: "primary" }, "Change password")));
+  return form;
 }
 
 const connectTelegram = attempt(async () => {

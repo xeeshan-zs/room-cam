@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { Auth, MIN_PASSWORD, cookie } from "./auth.js";
 import { isArmed, msToNextSwitch } from "./schedule.js";
 
 const MINUTE = 60000, DAY = 86400000;
@@ -33,7 +34,7 @@ const RULES = {
   quality: (v) => ["light", "standard", "sharp"].includes(v),
 };
 
-const json = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+const json = (data, status = 200, headers = {}) => Response.json(data, { status, headers: { "Cache-Control": "no-store", ...headers } });
 
 export class Room extends DurableObject {
   constructor(ctx, env) {
@@ -55,6 +56,7 @@ export class Room extends DurableObject {
     this.manualUntil = 0;
     this.unread = new WeakMap();
     this.health = this.get("health", null);
+    this.auth = new Auth(env, () => this.get("password", null), (value) => this.set("password", value));
     // Answers the camera's pings without waking this object, which keeps idle time free.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     ctx.blockConcurrencyWhile(async () => {
@@ -71,16 +73,29 @@ export class Room extends DurableObject {
   }
 
   // ---------- login limits ----------
-  loginWait(ip) {
+  // Returns an error response, or nothing if the password is right. The try is counted before the
+  // check, so sending many guesses at once doesn't get around the limit.
+  async tryPassword(request, password) {
+    const ip = request.headers.get("CF-Connecting-IP") || "local";
+    const now = Date.now();
+    this.sql.exec("DELETE FROM logins WHERE until < ?", now);
     const row = this.sql.exec("SELECT fails, until FROM logins WHERE ip = ?", ip).toArray()[0];
-    return row && row.fails >= 5 ? Math.max(0, row.until - Date.now()) : 0;
+    if (row?.fails >= 5) return json({ error: `Too many tries. Wait ${Math.ceil((row.until - now) / MINUTE)} min.` }, 429);
+    this.sql.exec(`INSERT INTO logins (ip, fails, until) VALUES (?1, 1, ?2)
+      ON CONFLICT (ip) DO UPDATE SET fails = fails + 1, until = ?2`, ip, now + 15 * MINUTE);
+    if (typeof password !== "string" || password.length > 200 || !(await this.auth.check(password))) return json({ error: "That password isn't right." }, 401);
+    this.sql.exec("DELETE FROM logins WHERE ip = ?", ip);
   }
-  loginResult(ip, ok) {
-    this.sql.exec("DELETE FROM logins WHERE ip = ? AND (until < ? OR ?)", ip, Date.now(), ok ? 1 : 0);
-    if (!ok) {
-      this.sql.exec(`INSERT INTO logins (ip, fails, until) VALUES (?1, 1, ?2)
-        ON CONFLICT (ip) DO UPDATE SET fails = fails + 1, until = ?2`, ip, Date.now() + 15 * MINUTE);
-    }
+
+  async changePassword(request, { current, next }) {
+    if (typeof next !== "string" || next.length < MIN_PASSWORD || next.length > 200) return json({ error: `Use at least ${MIN_PASSWORD} characters for the new password.` }, 400);
+    if (next === current) return json({ error: "The new password is the same as the old one." }, 400);
+    const refused = await this.tryPassword(request, current);
+    if (refused) return refused.status === 401 ? json({ error: "Your current password isn't right." }, 403) : refused;
+    await this.auth.change(next);
+    // Other devices are logged out now, so cut their live video too. This one reconnects with its new session.
+    for (const ws of this.ctx.getWebSockets("viewer")) { try { ws.close(4001, "Password changed"); } catch {} }
+    return json({ ok: true }, 200, { "Set-Cookie": await this.auth.newCookie() });
   }
 
   // ---------- state ----------
@@ -134,9 +149,18 @@ export class Room extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     const path = url.pathname;
-    if (path === "/ws/camera" || path === "/ws/view") return this.connect(request, path === "/ws/camera");
+    if (path === "/ws/camera") return this.connect(request, true);   // its token was checked by the Worker
     const method = request.method;
-    const body = method === "GET" || method === "DELETE" ? {} : await request.json().catch(() => ({}));
+    const body = method === "GET" || method === "DELETE" ? {} : (await request.json().catch(() => null)) ?? {};
+
+    if (path === "/api/login" && method === "POST") {
+      return (await this.tryPassword(request, body.password)) || json({ ok: true }, 200, { "Set-Cookie": await this.auth.newCookie() });
+    }
+    if (!(await this.auth.loggedIn(request))) return json({ error: "Log in first" }, 401);
+
+    if (path === "/ws/view") return this.connect(request, false);
+    if (path === "/api/logout" && method === "POST") return json({ ok: true }, 200, { "Set-Cookie": cookie("", 0) });
+    if (path === "/api/password" && method === "POST") return this.changePassword(request, body);
 
     if (path === "/api/state") return json(this.state());
 

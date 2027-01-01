@@ -5,6 +5,7 @@ export class Live extends EventTarget {
   constructor() {
     super();
     this.canvas = $("video");
+    this.glow = $("glow").getContext("2d");
     this.ctx = this.canvas.getContext("2d");
     this.want = false;
     this.times = [];
@@ -48,6 +49,10 @@ export class Live extends EventTarget {
       const bitmap = await createImageBitmap(this.last);
       if (this.canvas.width !== bitmap.width) { this.canvas.width = bitmap.width; this.canvas.height = bitmap.height; }
       this.ctx.drawImage(bitmap, 0, 0);
+      // A few blurred squares of the picture become the light behind the glass. Blending slowly keeps it calm.
+      this.glow.globalAlpha = this.lastAt ? 0.12 : 1;
+      this.glow.drawImage(bitmap, 0, 0, 12, 9);
+      $("glow").classList.add("on");
       bitmap.close();
       this.lastAt = Date.now();
       this.times.push(performance.now());

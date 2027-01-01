@@ -39,17 +39,17 @@ export class Player extends EventTarget {
     this.box.replaceChildren(
       h("div", { class: "player-top" },
         h("div", {}, h("h2", {}, clock(clip.started)), h("p", {}, longDay(clip.started))),
-        h("button", { class: "icon-button", icon: "close", "aria-label": "Close", onclick: () => this.box.close() })),
+        h("button", { class: "round", icon: "close", "aria-label": "Close", onclick: () => this.box.close() })),
       h("div", { class: "screen" }, this.canvas, this.note),
       h("div", { class: "controls" },
         h("div", { class: "scrub" }, this.now, this.range, h("span", {}, position(clip.duration))),
         h("div", { class: "transport" },
-          h("button", { class: "icon-button", icon: "prev", "aria-label": "Earlier recording", disabled: i <= 0, onclick: () => this.open(clips[i - 1], clips) }),
+          h("button", { class: "round", icon: "prev", "aria-label": "Earlier recording", disabled: i <= 0, onclick: () => this.open(clips[i - 1], clips) }),
           h("button", { class: "speed", onclick: (e) => { this.speed = SPEEDS[(SPEEDS.indexOf(this.speed) + 1) % SPEEDS.length]; e.target.textContent = `${this.speed}×`; }, "aria-label": "Playback speed" }, `${this.speed}×`),
           this.playButton,
           h("button", { class: "speed", onclick: () => this.seek(this.time + 10000), "aria-label": "Skip 10 seconds" }, "+10 s"),
-          h("button", { class: "icon-button", icon: "next", "aria-label": "Later recording", disabled: i >= clips.length - 1, onclick: () => this.open(clips[i + 1], clips) }))),
-      h("div", { class: "actions" }, this.star, this.saveButton,
+          h("button", { class: "round", icon: "next", "aria-label": "Later recording", disabled: i >= clips.length - 1, onclick: () => this.open(clips[i + 1], clips) }))),
+      h("div", { class: "dock glass" }, this.star, this.saveButton,
         button("photo", "Save photo", attempt(() => this.savePhoto())),
         button("trash", "Delete", attempt(() => this.remove()))));
     if (!this.box.open) this.box.showModal();
@@ -99,6 +99,7 @@ export class Player extends EventTarget {
 
   async draw() {
     this.range.value = this.time;
+    this.range.style.setProperty("--at", `${(this.time / Math.max(1, this.clip.duration)) * 100}%`);
     this.now.textContent = position(this.time);
     const frame = this.frameAt(this.time);
     if (!frame || frame === this.shown || this.drawing) return;
