@@ -9,6 +9,7 @@ The app follows the room: bright when guarding is off, lights-out dark when it's
 ## What it does
 
 - **Live view** from any network, with zoom, photos and manual recording
+- **Off switch** in the app that stops the camera sensor itself
 - **Guarding** off, on, or on a schedule, with 30 seconds to leave the room
 - **Motion recordings** that include the two seconds before the movement
 - **Telegram alerts** with a photo, plus a warning if the camera goes offline while guarding

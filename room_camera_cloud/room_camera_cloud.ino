@@ -19,6 +19,11 @@ const uint32_t PING_EVERY_MS   = 20000;
 const uint32_t SILENCE_LIMIT   = 65000;    // no answer for this long means the link is dead
 const uint32_t OFFLINE_RESTART = 600000;
 
+// ---------- lights ----------
+// Kept off while running. The red PWR light is wired to the board's power, so no code can
+// turn it off: cover it with a bit of black tape.
+const int RGB_LED_PIN = 48;
+
 // ---------- motion picture: the 640x480 frame shrunk to 80x60 ----------
 const int MW = 80, MH = 60, CELLS_X = 16, CELLS_Y = 12;
 
@@ -32,12 +37,12 @@ Slot pre[PRE_SLOTS];
 int preNext = 0;
 
 struct Config {
-  int live = 0, armed = 0, sensitivity = 3, flip = 0, brightness = 0, quality = 14;
+  int live = 0, armed = 0, sensitivity = 3, flip = 0, brightness = 0, quality = 14, power = 1;
   char mask[49] = "000000000000000000000000000000000000000000000000";
 } cfg;
 
 NetworkClientSecure net;
-bool online = false, gotConfig = false;
+bool online = false, gotConfig = false, cameraRunning = false;
 uint32_t lastPing = 0, lastHeard = 0, lastStatus = 0, lastOnline = 0, nextTry = 0, retryGap = 2000;
 
 uint8_t* rgb = nullptr;      // shrunken frame
@@ -86,7 +91,18 @@ bool startCamera() {
   }
   sensor_t* s = esp_camera_sensor_get();
   s->set_framesize(s, FRAMESIZE_VGA);
+  cameraRunning = true;
   return true;
+}
+
+// Really stops the sensor: no clock, no pictures in memory.
+void stopCamera() {
+  esp_camera_deinit();
+  cameraRunning = false;
+  recording = false;
+  movingFrames = 0;
+  for (Slot& slot : pre) slot.len = 0;
+  Serial.println("Camera off");
 }
 
 void applyPicture() {
@@ -222,8 +238,8 @@ void handleText(const char* text) {
   lastHeard = millis();
   if (text[0] != 'C') return;              // "pong"
   Config next;
-  if (sscanf(text, "C %d %d %d %d %d %d %48s", &next.live, &next.armed, &next.sensitivity,
-             &next.flip, &next.brightness, &next.quality, next.mask) != 7) return;
+  if (sscanf(text, "C %d %d %d %d %d %d %48s %d", &next.live, &next.armed, &next.sensitivity,
+             &next.flip, &next.brightness, &next.quality, next.mask, &next.power) < 7) return;
   next.sensitivity = constrain(next.sensitivity, 1, 5);
   next.quality = constrain(next.quality, 8, 40);
   if (strlen(next.mask) != 48) return;
@@ -237,7 +253,16 @@ void handleText(const char* text) {
   if (!next.armed) recording = false;
   cfg = next;
   gotConfig = true;
-  if (pictureChanged) applyPicture();
+  if (!cfg.power && cameraRunning) stopCamera();
+  if (cfg.power && !cameraRunning) {
+    if (!startCamera()) {
+      delay(1000);
+      ESP.restart();
+    }
+    pictureChanged = true;
+    Serial.println("Camera on");
+  }
+  if (pictureChanged && cameraRunning) applyPicture();
   Serial.printf("Settings: live %d, guarding %d, sensitivity %d\n", cfg.live, cfg.armed, cfg.sensitivity);
 }
 
@@ -337,6 +362,7 @@ void sendStatus() {
 void setup() {
   Serial.begin(115200);
   delay(300);
+  rgbLedWrite(RGB_LED_PIN, 0, 0, 0);
   if (!psramFound()) {
     Serial.println("PSRAM not found. Set Tools > PSRAM to OPI PSRAM and upload again.");
     while (true) delay(1000);
@@ -389,7 +415,7 @@ void loop() {
   }
 
   bool guarding = cfg.armed && (int32_t)(millis() - armedAt) >= 0;
-  if (!cfg.live && !guarding) {
+  if (!cameraRunning || (!cfg.live && !guarding)) {
     delay(20);
     return;
   }

@@ -9,6 +9,7 @@ export function localMinutes(now, tz) {
 export const toMinutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
 export function isArmed(s, now = Date.now()) {
+  if (s.power === false) return false;     // the camera itself is switched off
   if (s.mode === "on") return true;
   if (s.mode !== "auto") return false;
   const t = localMinutes(now, s.tz), a = toMinutes(s.start), b = toMinutes(s.end);

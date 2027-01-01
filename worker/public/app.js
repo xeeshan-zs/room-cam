@@ -63,11 +63,11 @@ live.addEventListener("message", ({ detail }) => {
   if (detail.type === "state") { state = detail; render(); }
   if (detail.type === "clip") loadClips();
 });
-live.addEventListener("down", () => { $("stage-note").textContent = "Reconnecting"; });
+live.addEventListener("down", () => { $("stage-cover").hidden = false; $("stage-note").textContent = "Reconnecting"; });
 live.addEventListener("playing", () => renderStage());
 live.addEventListener("tick", () => {
   renderStage();
-  $("fps").textContent = live.fps ? `${live.fps.toFixed(1)} fps` : "";
+  $("fps").textContent = live.fps && state?.settings.power ? `${live.fps.toFixed(1)} fps` : "";
 });
 
 const change = attempt(async (patch) => { state = await api("/api/settings", "PATCH", patch); render(); });
@@ -77,12 +77,18 @@ const change = attempt(async (patch) => { state = await api("/api/settings", "PA
 function renderStage() {
   if (!state) return;
   const fresh = live.lastAt && Date.now() - live.lastAt < 6000;
-  const note = !state.online
+  const off = !state.settings.power;
+  const note = off ? "The camera is off. Nothing is seen or recorded."
+    : !state.online
     ? (state.lastSeen ? `Camera offline. Last seen ${ago(state.lastSeen)}. Check its power and Wi-Fi.` : "No camera yet. Plug it in and it will show up here.")
     : fresh ? "" : "Waiting for the camera";
   if ($("stage-note").textContent !== note) $("stage-note").textContent = note;
-  $("photo").disabled = !live.last;
-  $("record").disabled = !state.online && !state.manual;
+  $("stage-cover").hidden = !note;
+  $("stage-cover").style.background = off ? "#0c1320" : "";
+  $("power-on").hidden = !off;
+  $("photo").disabled = off || !live.last;
+  $("record").disabled = off || (!state.online && !state.manual);
+  $("full").disabled = $("power").disabled = off;
 }
 
 function signal(rssi) { return rssi > -60 ? "strong" : rssi > -72 ? "good" : "weak"; }
@@ -94,12 +100,13 @@ function render() {
   document.querySelector('meta[name="theme-color"]').content = state.armed ? "#17233b" : "#dbe6ea";
   $("room-name").textContent = s.name;
   $("status").classList.toggle("ok", state.online);
-  $("status").textContent = state.online ? (state.health?.rssi ? `Online, ${signal(state.health.rssi)} signal` : "Online") : "Offline";
+  $("status").textContent = state.online && !s.power ? "Camera off" : state.online ? (state.health?.rssi ? `Online, ${signal(state.health.rssi)} signal` : "Online") : "Offline";
 
-  for (const b of $("mode").children) b.setAttribute("aria-checked", String(b.dataset.mode === s.mode));
+  for (const b of $("mode").children) { b.setAttribute("aria-checked", String(b.dataset.mode === s.mode)); b.disabled = !s.power; }
   const photo = s.alerts && state.telegram ? " You'll get a photo on Telegram." : "";
   $("guard-title").textContent = state.armed ? "Guarding" : "Not guarding";
-  $("guard-text").textContent = state.armed
+  $("guard-text").textContent = !s.power ? (s.mode === "off" ? "The camera is off." : "Guarding starts again when you turn the camera on.")
+    : state.armed
     ? `Movement is recorded.${photo}${s.mode === "auto" ? ` Until ${niceTime(s.end)}.` : ""}`
     : s.mode === "auto" ? `Starts at ${niceTime(s.start)}. Nothing is recorded until then.`
     : "Nothing is recorded. You can still watch live.";
@@ -119,6 +126,15 @@ $("mode").addEventListener("click", async (e) => {
   const was = state.armed;
   await change({ mode });
   if (!was && state.armed) toast("You have 30 seconds to leave the room.");
+});
+$("power").addEventListener("click", async () => {
+  if (state.armed && !(await ask("Turn the camera off?", "It's guarding now. Guarding stops until you turn it back on.", "Turn off"))) return;
+  await change({ power: false });
+  if (!state.settings.power) { live.last = null; toast("Camera off"); }
+});
+$("power-on").addEventListener("click", async () => {
+  await change({ power: true });
+  if (state.settings.power) toast(state.armed ? "Camera on. You have 30 seconds to leave the room." : "Camera on");
 });
 $("photo").addEventListener("click", attempt(async () => {
   if (live.last) await saveFile(live.last, `room_${stamp(live.lastAt)}.jpg`);
@@ -289,7 +305,7 @@ function renderHealth() {
     h("p", {}, `${size(used)} of ${size(cap)} used`),
     h("div", { class: "meter" }, h("i", { style: `width:${Math.min(100, (used / cap) * 100)}%` })),
     h("p", { class: "quiet" }, "When it's full, the oldest recordings are deleted first."));
-  const facts = [["Status", state.online ? "Online" : "Offline"]];
+  const facts = [["Status", state.online ? (state.settings.power ? "Online" : "Online, camera off") : "Offline"]];
   if (state.lastSeen && !state.online) facts.push(["Last seen", ago(state.lastSeen)]);
   if (hp) {
     facts.push(["Wi-Fi signal", `${signal(hp.rssi)} (${hp.rssi} dBm)`]);

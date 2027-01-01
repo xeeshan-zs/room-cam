@@ -35,7 +35,7 @@
       <section id="live" class="page" aria-label="Live">
         <div class="stage" id="stage">
           <canvas id="video" width="640" height="480" aria-label="Live video"></canvas>
-          <p id="stage-note" class="stage-note"></p>
+          <div class="stage-note" id="stage-cover"><p id="stage-note"></p><button id="power-on" class="lamp-button" hidden>Turn on</button></div>
           <span id="rec-badge" class="rec-badge" hidden>Recording</span>
           <span id="fps" class="fps"></span>
         </div>
@@ -44,6 +44,7 @@
             <button id="photo" data-icon="photo">Photo</button>
             <button id="record" data-icon="record" aria-pressed="false">Record</button>
             <button id="full" data-icon="full">Full screen</button>
+            <button id="power" data-icon="power">Turn off</button>
           </div>
           <div class="guard">
             <h2 id="guard-title"></h2>

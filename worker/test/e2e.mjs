@@ -148,6 +148,21 @@ try {
     assert.equal((await call(`/api/clips/${list[0].id}/chunks/0`)).status, 404);
   });
 
+  await step("turning the camera off stops everything, and it comes back on", async () => {
+    await call("/api/settings", "PATCH", { mode: "on", power: false });
+    await until(() => /^C 0 0 .* 0$/.test(cam.lines.at(-1)), "off line");
+    const before = (await clips()).length, seen = got.length;
+    viewer.send("k"); viewer.send("k"); viewer.send("k");
+    cam.send(packFrame(frames[0], 1 | 2 | 4, 200000));
+    await sleep(200);
+    assert.equal(got.length, seen);
+    assert.equal((await clips()).length, before);
+    assert.equal((await state()).armed, false);
+    assert.equal((await call("/api/record", "POST", { on: true })).status, 409);
+    await call("/api/settings", "PATCH", { mode: "off", power: true });
+    await until(() => /^C 1 0 .* 1$/.test(cam.lines.at(-1)), "on line");
+  });
+
   await step("the Telegram chat can be connected from the app", async () => {
     assert.deepEqual(await (await call("/api/telegram/find", "POST", {})).json(), { id: "77", name: "Test" });
     assert.equal((await call("/api/telegram/connect", "POST", { id: "x" })).status, 400);

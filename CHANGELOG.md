@@ -2,6 +2,11 @@
 
 Every update to the project is listed here, newest first.
 
+## 1.2.0 (1 January 2027)
+
+- Turn the camera off and on from the app. Off stops the sensor on the board, and the server refuses any video until it's back on.
+- The board's RGB light stays off while it runs.
+
 ## 1.1.0 (1 January 2027)
 
 - Connect Telegram from the app's settings. Setup no longer needs Telegram to be reachable from your computer, which fixes "No message found yet" on networks that block it.

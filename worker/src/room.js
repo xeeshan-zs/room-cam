@@ -13,7 +13,7 @@ const MAX_UNREAD = 3;               // frames a slow viewer may have in flight
 const RECORD = 1, LIVE = 2, ALERT = 4;
 
 const DEFAULTS = {
-  name: "My room", mode: "off", start: "23:00", end: "07:00", tz: "UTC",
+  name: "My room", power: true, mode: "off", start: "23:00", end: "07:00", tz: "UTC",
   alerts: true, cooldown: 2, offlineAlert: true,
   sensitivity: 3, mask: "0".repeat(48),
   flip: false, brightness: 0, quality: "standard", keepDays: 7,
@@ -27,7 +27,7 @@ const RULES = {
   mode: (v) => ["off", "auto", "on"].includes(v),
   start: isTime, end: isTime,
   tz: (v) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); return typeof v === "string"; } catch { return false; } },
-  alerts: isBool, offlineAlert: isBool, flip: isBool,
+  power: isBool, alerts: isBool, offlineAlert: isBool, flip: isBool,
   cooldown: intIn(0, 60), sensitivity: intIn(1, 5), brightness: intIn(-2, 2), keepDays: intIn(1, 30),
   mask: (v) => typeof v === "string" && /^[0-9a-f]{48}$/.test(v),
   quality: (v) => ["light", "standard", "sharp"].includes(v),
@@ -103,6 +103,7 @@ export class Room extends DurableObject {
   online() { return !!this.camera() && Date.now() - this.lastSeen() < ONLINE_MS; }
 
   wantsLive(except) {
+    if (!this.settings.power) return false;
     return Date.now() < this.manualUntil ||
       this.ctx.getWebSockets("viewer").some((ws) => ws !== except && ws.deserializeAttachment()?.live);
   }
@@ -121,11 +122,11 @@ export class Room extends DurableObject {
     for (const ws of this.ctx.getWebSockets("viewer")) { try { ws.send(text); } catch {} }
   }
 
-  // One line the camera can read with sscanf: live armed sensitivity flip brightness quality mask
+  // One line the camera can read with sscanf: live armed sensitivity flip brightness quality mask power
   tellCamera(except) {
     const s = this.settings;
     const quality = { light: 20, standard: 14, sharp: 10 }[s.quality];
-    const line = `C ${+this.wantsLive(except)} ${+isArmed(s)} ${s.sensitivity} ${+s.flip} ${s.brightness} ${quality} ${s.mask}`;
+    const line = `C ${+this.wantsLive(except)} ${+isArmed(s)} ${s.sensitivity} ${+s.flip} ${s.brightness} ${quality} ${s.mask} ${+s.power}`;
     try { this.camera()?.send(line); } catch {}
   }
 
@@ -146,6 +147,7 @@ export class Room extends DurableObject {
       this.settings = { ...this.settings, ...body };
       this.set("settings", this.settings);
       if (body.keepDays) this.cleanUp();
+      if (!this.settings.power) { this.manualUntil = 0; this.endClip(); }
       if (!isArmed(this.settings) && this.clip?.kind === "motion") this.endClip();
       this.tellCamera();
       this.tellViewers();
@@ -154,6 +156,7 @@ export class Room extends DurableObject {
     }
 
     if (path === "/api/record" && method === "POST") {
+      if (body.on && !this.settings.power) return json({ error: "Turn the camera on first." }, 409);
       if (body.on && !this.online()) return json({ error: "The camera is offline." }, 409);
       this.manualUntil = body.on ? Date.now() + MAX_MANUAL_MS : 0;
       if (!body.on && this.clip?.kind === "manual") this.endClip();
@@ -286,7 +289,7 @@ export class Room extends DurableObject {
 
   // Frame layout: type, flags, age in 10 ms steps (u16), camera clock in ms (u32), JPEG
   frame(buffer) {
-    if (buffer.byteLength < 12) return;
+    if (buffer.byteLength < 12 || !this.settings.power) return;   // off means off, whatever the camera sends
     const view = new DataView(buffer);
     if (view.getUint8(0) !== 1 || view.getUint16(8) !== 0xffd8) return;
     const flags = view.getUint8(1);
