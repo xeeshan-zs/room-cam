@@ -267,6 +267,8 @@ export class Room extends DurableObject {
   viewerMessage(ws, message) {
     if (message === "k") {
       this.unread.set(ws, Math.max(0, (this.unread.get(ws) || 0) - 1));
+    } else if (message === "state") {      // the app asks now and then, as a camera that loses power never says goodbye
+      ws.send(JSON.stringify(this.state()));
     } else if (message === "live 1" || message === "live 0") {
       ws.serializeAttachment({ live: message === "live 1" });
       this.unread.set(ws, 0);

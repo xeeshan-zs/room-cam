@@ -11,6 +11,7 @@ export class Live extends EventTarget {
     this.retry = 1000;
     document.addEventListener("visibilitychange", () => (document.hidden ? this.close() : this.open()));
     setInterval(() => this.tick(), 1000);
+    setInterval(() => { if (this.ws?.readyState === 1) this.ws.send("state"); }, 15000);
     this.zoom();
   }
 

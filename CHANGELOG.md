@@ -2,6 +2,11 @@
 
 Every update to the project is listed here, newest first.
 
+## 1.2.1 (1 January 2027)
+
+- The app notices within about a minute and a half when the camera loses power, instead of still saying "Online".
+- The camera gives up on a stalled Wi-Fi link sooner and reconnects.
+
 ## 1.2.0 (1 January 2027)
 
 - Turn the camera off and on from the app. Off stops the sensor on the board, and the server refuses any video until it's back on.

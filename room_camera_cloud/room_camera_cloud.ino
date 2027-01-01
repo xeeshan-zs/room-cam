@@ -307,7 +307,7 @@ void connectCloud() {
   Serial.printf("Connecting to %s\n", CLOUD_HOST);
   net.useBuiltinCACertBundle();            // checks that this really is your server
   net.setHandshakeTimeout(15);
-  net.setTimeout(10000);
+  net.setTimeout(6000);                    // give up on a stalled link quickly and reconnect
   if (!net.connect(CLOUD_HOST, 443)) return dropLink("couldn't connect");
 
   uint8_t raw[16];

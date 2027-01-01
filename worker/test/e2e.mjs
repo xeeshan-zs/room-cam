@@ -80,9 +80,13 @@ try {
 
   const viewer = new WebSocket(`${BASE.replace("http", "ws")}/ws/view`, { headers: { Cookie: cookie, Origin: BASE } });
   const got = [];
-  viewer.on("message", (m, binary) => binary && got.push(m));
+  let pushed = 0;
+  viewer.on("message", (m, binary) => { if (binary) got.push(m); else if (JSON.parse(m).type === "state") pushed++; });
   await new Promise((r) => viewer.on("open", r));
   await step("live video reaches the viewer, and slow viewers skip frames", async () => {
+    const had = pushed;
+    viewer.send("state");
+    await until(() => pushed > had, "state on request");
     viewer.send("live 1");
     await until(() => cam.lines.at(-1).startsWith("C 1 "), "live on");
     for (let i = 0; i < 6; i++) cam.send(packFrame(frames[i], 2, 1000 + i * 200));
