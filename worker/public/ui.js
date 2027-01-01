@@ -59,13 +59,13 @@ export async function api(path, method = "GET", body) {
 // Run an action, and show the reason if it fails.
 export const attempt = (fn) => async (...args) => { try { return await fn(...args); } catch (e) { toast(e.message); } };
 
-export function ask(title, text, action) {
+export function ask(title, text, action, kind = "danger") {
   return new Promise((done) => {
     const box = $("confirm");
     let answer = false;
     box.replaceChildren(h("h2", {}, title), h("p", { class: "quiet" }, text),
       h("div", { class: "buttons" },
-        h("button", { class: "danger", onclick: () => { answer = true; box.close(); } }, action),
+        h("button", { class: kind, onclick: () => { answer = true; box.close(); } }, action),
         h("button", { class: "plain", onclick: () => box.close() }, "Cancel")));
     box.onclose = () => done(answer);
     box.showModal();

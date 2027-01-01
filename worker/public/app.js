@@ -249,10 +249,12 @@ function buildSettings() {
       row("Sensitivity", "Lower it if you get false alerts", slider("sensitivity", 1, 5)),
       h("div", { class: "row" }, h("span", {}, "Areas to ignore", h("small", {}, "A fan, a curtain, a screen")), h("button", { class: "plain", onclick: editZones }, "Edit"))),
     group("Alerts",
-      row("Photo on Telegram", state.telegram ? "When something moves" : "Add a Telegram bot with npm run setup", toggle("alerts")),
+      row("Photo on Telegram", state.telegram ? "When something moves" : state.telegramBot ? "Connect your chat below first" : "Add a bot token first", toggle("alerts")),
       row("Wait between alerts", null, choose("cooldown", [[0, "No wait"], [1, "1 min"], [2, "2 min"], [5, "5 min"], [15, "15 min"], [60, "1 hour"]], Number)),
       row("Camera offline", "Tell me if it stops while guarding", toggle("offlineAlert")),
-      h("div", { class: "buttons" }, h("button", { class: "plain", disabled: !state.telegram, onclick: attempt(async () => { await api("/api/alert-test", "POST", {}); toast("Test alert sent"); }) }, "Send test alert"))),
+      h("div", { class: "buttons" },
+        state.telegramBot ? h("button", { class: state.telegram ? "plain" : "primary", onclick: connectTelegram }, state.telegram ? "Change chat" : "Connect Telegram") : null,
+        h("button", { class: "plain", disabled: !state.telegram, onclick: attempt(async () => { await api("/api/alert-test", "POST", {}); toast("Test alert sent"); }) }, "Send test alert"))),
     group("Picture",
       row("Quality", "Lighter is smoother on slow Wi-Fi", choose("quality", [["light", "Light"], ["standard", "Standard"], ["sharp", "Sharp"]])),
       row("Brightness", null, slider("brightness", -2, 2)),
@@ -269,6 +271,16 @@ function buildSettings() {
         h("button", { class: "plain", onclick: attempt(async () => { await api("/api/logout", "POST", {}); showLogin(); }) }, "Log out"))));
   renderHealth();
 }
+
+const connectTelegram = attempt(async () => {
+  const chat = await api("/api/telegram/find", "POST", {});
+  if (!(await ask("Is this you?", `Alerts and photos will go to ${chat.name} on Telegram.`, "Yes, connect", "primary"))) return;
+  state = await api("/api/telegram/connect", "POST", { id: chat.id });
+  render();
+  buildSettings();
+  await api("/api/alert-test", "POST", {});
+  toast("Connected. Check Telegram for a test alert.");
+});
 
 function renderHealth() {
   if (!$("storage")) return;

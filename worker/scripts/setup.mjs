@@ -47,13 +47,19 @@ say("Step 3 of 4: Telegram alerts (press Enter to skip).\nIn Telegram, open @Bot
 const secrets = { VIEW_PASSWORD: viewPassword, CAMERA_TOKEN: cameraToken };
 const botToken = await askFor("Bot token: ", (s) => !s || /^\d+:[\w-]{30,}$/.test(s), "That doesn't look like a bot token. Try again, or press Enter to skip.");
 if (botToken) {
+  secrets.TELEGRAM_BOT_TOKEN = botToken;
   await rl.question("Now open your new bot in Telegram, press Start, send it any message, then press Enter here. ");
   for (;;) {
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/getUpdates`).then((r) => r.json()).catch(() => null);
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/getUpdates`, { signal: AbortSignal.timeout(10000) }).then((r) => r.json()).catch(() => null);
+    if (!res) {
+      console.log("This computer can't reach Telegram, which is fine. Finish in the app: Settings, then Connect Telegram.");
+      break;
+    }
+    if (!res.ok) { console.log("Telegram refused that token. Alerts are skipped for now; run setup again with the right one."); delete secrets.TELEGRAM_BOT_TOKEN; break; }
     const chat = res?.result?.map((u) => u.message?.chat).filter((c) => c?.type === "private").at(-1);
     if (chat) {
       const yes = await rl.question(`Send alerts to ${chat.first_name || chat.username}? (Y/n) `);
-      if (!/^n/i.test(yes)) { secrets.TELEGRAM_BOT_TOKEN = botToken; secrets.TELEGRAM_CHAT_ID = String(chat.id); }
+      if (!/^n/i.test(yes)) secrets.TELEGRAM_CHAT_ID = String(chat.id);
       break;
     }
     const again = await rl.question("No message found yet. Send the bot a message and press Enter, or type skip: ");

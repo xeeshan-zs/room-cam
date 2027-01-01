@@ -21,7 +21,7 @@ const step = async (name, fn) => { await fn(); console.log(`ok  ${name}`); };
 const telegram = [];
 const bot = http.createServer((req, res) => {
   const parts = [];
-  req.on("data", (d) => parts.push(d)).on("end", () => { telegram.push({ url: req.url, body: Buffer.concat(parts).toString("latin1") }); res.end("{}"); });
+  req.on("data", (d) => parts.push(d)).on("end", () => { telegram.push({ url: req.url, body: Buffer.concat(parts).toString("latin1") }); res.end(JSON.stringify(req.url.endsWith("getUpdates") ? { ok: true, result: [{ message: { chat: { id: 77, type: "private", first_name: "Test" } } }] } : {})); });
 }).listen(8798);
 
 const store = mkdtempSync(join(tmpdir(), "room-"));
@@ -146,6 +146,14 @@ try {
     await call(`/api/clips/${list[0].id}`, "DELETE");
     assert.equal((await clips()).length, 2);
     assert.equal((await call(`/api/clips/${list[0].id}/chunks/0`)).status, 404);
+  });
+
+  await step("the Telegram chat can be connected from the app", async () => {
+    assert.deepEqual(await (await call("/api/telegram/find", "POST", {})).json(), { id: "77", name: "Test" });
+    assert.equal((await call("/api/telegram/connect", "POST", { id: "x" })).status, 400);
+    assert.equal((await call("/api/telegram/connect", "POST", { id: "77" })).status, 200);
+    assert.equal((await call("/api/alert-test", "POST", {})).status, 200);
+    assert.match(telegram.at(-1).body, /name="chat_id"\r\n\r\n77/);
   });
 
   await step("bad settings are refused", async () => {

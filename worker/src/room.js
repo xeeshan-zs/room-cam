@@ -112,7 +112,7 @@ export class Room extends DurableObject {
       type: "state", settings: this.settings, armed: isArmed(this.settings), online: this.online(),
       lastSeen: this.lastSeen(), recording: this.clip?.kind || null,
       manual: Date.now() < this.manualUntil, health: this.health,
-      storage: { used: this.used, cap: CAP_BYTES }, telegram: !!(this.env.TELEGRAM_BOT_TOKEN && this.env.TELEGRAM_CHAT_ID),
+      storage: { used: this.used, cap: CAP_BYTES }, telegram: !!(this.env.TELEGRAM_BOT_TOKEN && this.chatId()), telegramBot: !!this.env.TELEGRAM_BOT_TOKEN,
     };
   }
 
@@ -158,6 +158,14 @@ export class Room extends DurableObject {
       this.manualUntil = body.on ? Date.now() + MAX_MANUAL_MS : 0;
       if (!body.on && this.clip?.kind === "manual") this.endClip();
       this.tellCamera();
+      this.tellViewers();
+      return json(this.state());
+    }
+
+    if (path === "/api/telegram/find" && method === "POST") return this.findChat();
+    if (path === "/api/telegram/connect" && method === "POST") {
+      if (!/^\d{1,20}$/.test(body.id)) return json({ error: "That isn't a chat." }, 400);
+      this.set("telegramChat", body.id);
       this.tellViewers();
       return json(this.state());
     }
@@ -414,17 +422,33 @@ export class Room extends DurableObject {
     await this.telegram(`Something moved in ${s.name} at ${time}.`, jpeg);
   }
 
+  chatId() { return this.get("telegramChat", null) || this.env.TELEGRAM_CHAT_ID; }
+  telegramUrl(method) { return `${this.env.TELEGRAM_API || "https://api.telegram.org"}/bot${this.env.TELEGRAM_BOT_TOKEN}/${method}`; }
+
+  // Finds who last wrote to the bot. Runs here because Telegram is blocked on some home networks.
+  async findChat() {
+    if (!this.env.TELEGRAM_BOT_TOKEN) return json({ error: "Add a bot token first: npx wrangler secret put TELEGRAM_BOT_TOKEN" }, 409);
+    let res, data;
+    try {
+      res = await fetch(this.telegramUrl("getUpdates"));
+      data = await res.json();
+    } catch { return json({ error: "Couldn't reach Telegram. Try again." }, 502); }
+    if (!res.ok) return json({ error: "Telegram refused the bot token. Copy it from @BotFather again." }, 502);
+    const chat = (data.result || []).map((u) => u.message?.chat).filter((c) => c?.type === "private").at(-1);
+    if (!chat) return json({ error: "No message yet. Send your bot \"hi\" in Telegram, then try again." }, 404);
+    return json({ id: String(chat.id), name: [chat.first_name, chat.last_name].filter(Boolean).join(" ") || chat.username || "this chat" });
+  }
+
   // Returns an error message, or nothing if it worked.
   async telegram(text, jpeg) {
-    const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_CHAT_ID: chat } = this.env;
-    if (!token || !chat) return "Telegram isn't set up. Run npm run setup again and add the bot.";
+    const chat = this.chatId();
+    if (!this.env.TELEGRAM_BOT_TOKEN || !chat) return "Telegram isn't connected yet.";
     const form = new FormData();
     form.set("chat_id", chat);
     form.set(jpeg ? "caption" : "text", text);
     if (jpeg) form.set("photo", new Blob([jpeg], { type: "image/jpeg" }), "motion.jpg");
     try {
-      const base = this.env.TELEGRAM_API || "https://api.telegram.org";
-      const res = await fetch(`${base}/bot${token}/${jpeg ? "sendPhoto" : "sendMessage"}`, { method: "POST", body: form });
+      const res = await fetch(this.telegramUrl(jpeg ? "sendPhoto" : "sendMessage"), { method: "POST", body: form });
       if (res.ok) return;
       return `Telegram refused the message (${res.status}). Check the bot and press Start in its chat.`;
     } catch {
