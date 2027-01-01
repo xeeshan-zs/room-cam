@@ -280,8 +280,8 @@ export class Room extends DurableObject {
       this.endClip();
       this.tellViewers();
     } else if (message.startsWith("S ")) {
-      const [rssi, uptime, fps10, sendMs] = message.slice(2).split(" ").map(Number);
-      this.health = { rssi, uptime, fps: fps10 / 10, sendMs, at: Date.now() };
+      const [rssi, uptime, fps10, sendMs, level] = message.slice(2).split(" ").map(Number);
+      this.health = { rssi, uptime, fps: fps10 / 10, sendMs, level, at: Date.now() };
       this.set("health", this.health);
       this.set("lastSeen", Date.now());      // survives a restart, when no close event arrives
       this.tellViewers();

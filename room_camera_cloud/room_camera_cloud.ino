@@ -8,6 +8,7 @@
 #include <WiFi.h>
 #include <NetworkClientSecure.h>
 #include "esp_camera.h"
+#include "esp_wifi.h"
 #include "jpeg_decoder.h"
 #include "secrets.h"
 
@@ -24,7 +25,7 @@ const uint32_t OFFLINE_RESTART = 600000;
 // turn it off: cover it with a bit of black tape.
 const int RGB_LED_PIN = 48;
 
-// ---------- motion picture: the 640x480 frame shrunk to 80x60 ----------
+// ---------- motion picture: each frame shrunk to 80x60 ----------
 const int MW = 80, MH = 60, CELLS_X = 16, CELLS_Y = 12;
 
 const uint8_t FLAG_RECORD = 1, FLAG_LIVE = 2, FLAG_ALERT = 4;
@@ -54,6 +55,16 @@ int settle = 0, movingFrames = 0;
 uint32_t armedAt = 0, lastMotion = 0, lastFrame = 0;
 bool recording = false;
 uint32_t statFrames = 0, statSendMs = 0, statStart = 0;
+int captureFails = 0;
+
+// ---------- picture size follows the Wi-Fi ----------
+// 0 is the sharpest. A slow link gets smaller pictures instead of a frozen one.
+struct Level { framesize_t size; int extraQuality; };
+const Level LEVELS[] = { { FRAMESIZE_VGA, 0 }, { FRAMESIZE_VGA, 10 }, { FRAMESIZE_QVGA, 0 }, { FRAMESIZE_QVGA, 12 } };
+const int LAST_LEVEL = 3, START_LEVEL = 2;
+int level = START_LEVEL, levelFrames = 0;
+float levelMs = 0;
+uint32_t noUpgradeUntil = 0;
 
 // ==================== camera ====================
 
@@ -90,7 +101,8 @@ bool startCamera() {
     return false;
   }
   sensor_t* s = esp_camera_sensor_get();
-  s->set_framesize(s, FRAMESIZE_VGA);
+  s->set_framesize(s, LEVELS[level].size);
+  captureFails = 0;
   cameraRunning = true;
   return true;
 }
@@ -110,8 +122,40 @@ void applyPicture() {
   s->set_vflip(s, cfg.flip);
   s->set_hmirror(s, cfg.flip);
   s->set_brightness(s, cfg.brightness);
-  s->set_quality(s, cfg.quality);
+  applyLevel();
   settle = 0;                              // the picture changed, so learn the room again
+}
+
+void applyLevel() {
+  sensor_t* s = esp_camera_sensor_get();
+  if (s->status.framesize != LEVELS[level].size) s->set_framesize(s, LEVELS[level].size);
+  s->set_quality(s, min(cfg.quality + LEVELS[level].extraQuality, 40));
+  levelFrames = 0;
+  levelMs = 0;
+}
+
+// Called after each frame with the time it took to send.
+void adapt(uint32_t ms) {
+  levelMs += ms;
+  levelFrames++;
+  bool verySlow = ms > 1500;
+  if (level < LAST_LEVEL && (verySlow || (levelFrames >= 5 && levelMs / levelFrames > 350))) {
+    level = verySlow ? LAST_LEVEL : level + 1;
+    noUpgradeUntil = millis() + 60000;     // don't bounce between two sizes
+  } else if (level > 0 && levelFrames >= 25 && levelMs / levelFrames < 130 && (int32_t)(millis() - noUpgradeUntil) >= 0) {
+    level--;
+  } else {
+    if (levelFrames >= 25) levelFrames = levelMs = 0;
+    return;
+  }
+  Serial.printf("Picture level %d (0 is sharpest)\n", level);
+  applyLevel();
+}
+
+// Full power when the router is far, less when it is so close that the signal would distort.
+void tuneWifi() {
+  int rssi = WiFi.RSSI();
+  WiFi.setTxPower(rssi > -40 ? WIFI_POWER_11dBm : rssi > -55 ? WIFI_POWER_15dBm : WIFI_POWER_19_5dBm);
 }
 
 // ==================== motion ====================
@@ -130,7 +174,7 @@ bool sawMotion(camera_fb_t* fb) {
   jc.outbuf = rgb;
   jc.outbuf_size = MW * MH * 3;
   jc.out_format = JPEG_IMAGE_FORMAT_RGB888;
-  jc.out_scale = JPEG_IMAGE_SCALE_1_8;
+  jc.out_scale = fb->width <= 320 ? JPEG_IMAGE_SCALE_1_4 : JPEG_IMAGE_SCALE_1_8;   // 80x60 either way
   esp_jpeg_image_output_t out = {};
   if (esp_jpeg_decode(&jc, &out) != ESP_OK || out.width != MW || out.height != MH) return false;
 
@@ -181,6 +225,8 @@ void dropLink(const char* why) {
   net.stop();
   online = false;
   recording = false;
+  level = max(level, START_LEVEL);
+  if (cameraRunning) applyLevel();
   nextTry = millis() + retryGap;
   retryGap = min<uint32_t>(retryGap * 2, 30000);
 }
@@ -229,8 +275,10 @@ bool sendFrame(const uint8_t* jpeg, size_t len, uint32_t at, uint8_t flags) {
                       (uint8_t)at, (uint8_t)(at >> 8), (uint8_t)(at >> 16), (uint8_t)(at >> 24) };
   uint32_t t = millis();
   bool ok = sendMessage(0x2, head, sizeof(head), jpeg, len);
-  statSendMs += millis() - t;
+  uint32_t took = millis() - t;
+  statSendMs += took;
   statFrames++;
+  if (ok) adapt(took);
   return ok;
 }
 
@@ -303,12 +351,39 @@ void readMessages() {
   }
 }
 
+// Says which step fails: the router, the internet, the name lookup or the server itself.
+void explainFailure() {
+  char why[80] = "";
+  int code = net.lastError(why, sizeof(why));
+  auto reach = [](IPAddress ip, uint16_t port) {
+    NetworkClient test;
+    uint32_t t = millis();
+    bool ok = test.connect(ip, port, 4000);
+    t = millis() - t;
+    test.stop();
+    return ok ? (int)t : -(int)t;          // negative means it failed after that long
+  };
+  Serial.printf("Check: signal %d dBm, channel %d, error %d %s\n", (int)WiFi.RSSI(), (int)WiFi.channel(), code, why);
+  Serial.printf("  router %d ms", reach(WiFi.gatewayIP(), 80));
+  Serial.printf(", internet %d ms", reach(IPAddress(1, 1, 1, 1), 443));
+  IPAddress ip;
+  uint32_t t = millis();
+  bool found = WiFi.hostByName(CLOUD_HOST, ip) == 1;
+  Serial.printf(", name lookup %s in %lu ms", found ? ip.toString().c_str() : "failed", (unsigned long)(millis() - t));
+  if (found) Serial.printf(", server %d ms", reach(ip, 443));
+  Serial.println();
+}
+
 void connectCloud() {
   Serial.printf("Connecting to %s\n", CLOUD_HOST);
   net.useBuiltinCACertBundle();            // checks that this really is your server
   net.setHandshakeTimeout(15);
-  net.setTimeout(6000);                    // give up on a stalled link quickly and reconnect
-  if (!net.connect(CLOUD_HOST, 443)) return dropLink("couldn't connect");
+  tuneWifi();
+  net.setTimeout(8000);                    // give up on a stalled link quickly and reconnect
+  if (!net.connect(CLOUD_HOST, 443)) {
+    explainFailure();
+    return dropLink("couldn't connect");
+  }
 
   uint8_t raw[16];
   esp_fill_random(raw, sizeof(raw));
@@ -350,9 +425,10 @@ void connectCloud() {
 
 void sendStatus() {
   uint32_t span = max<uint32_t>(millis() - statStart, 1);
+  tuneWifi();
   char text[64];
-  snprintf(text, sizeof(text), "S %d %lu %lu %lu", (int)WiFi.RSSI(), (unsigned long)(millis() / 1000),
-           (unsigned long)(statFrames * 10000ULL / span), (unsigned long)(statFrames ? statSendMs / statFrames : 0));
+  snprintf(text, sizeof(text), "S %d %lu %lu %lu %d", (int)WiFi.RSSI(), (unsigned long)(millis() / 1000),
+           (unsigned long)(statFrames * 10000ULL / span), (unsigned long)(statFrames ? statSendMs / statFrames : 0), level);
   Serial.println(text);
   sendText(text);
   statFrames = statSendMs = 0;
@@ -384,7 +460,7 @@ void setup() {
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   WiFi.setSleep(false);
-  WiFi.setTxPower(WIFI_POWER_11dBm);       // steadier on USB power; plenty for one room
+  esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);   // the narrow channel copes better with neighbours
   lastOnline = millis();
 }
 
@@ -428,9 +504,15 @@ void loop() {
   camera_fb_t* fb = esp_camera_fb_get();
   if (!fb) {
     Serial.println("Frame capture failed");
+    if (++captureFails >= 5) {             // the sensor is stuck, and a fresh start fixes it
+      Serial.println("Restarting the camera board");
+      delay(200);
+      ESP.restart();
+    }
     delay(100);
     return;
   }
+  captureFails = 0;
   uint32_t at = millis();
   uint8_t flags = cfg.live ? FLAG_LIVE : 0;
 

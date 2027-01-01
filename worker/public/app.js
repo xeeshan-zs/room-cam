@@ -4,7 +4,7 @@ import { Player } from "./player.js";
 import { buildAbout, buildGuide } from "./pages.js";
 
 const DAY = 86400000;
-let state = null, clips = [], day = dayStart(Date.now()), installEvent = null, wakeLock = null;
+let waitingSince = Date.now(), state = null, clips = [], day = dayStart(Date.now()), installEvent = null, wakeLock = null;
 const live = new Live(), player = new Player();
 
 for (const el of document.querySelectorAll("[data-icon]")) el.prepend(icon(el.dataset.icon));
@@ -126,7 +126,9 @@ function renderStage() {
   const note = off ? "The camera is off. Nothing is seen or recorded."
     : !state.online
     ? (state.lastSeen ? `Camera offline. Last seen ${ago(state.lastSeen)}. Check its power and Wi-Fi.` : "No camera yet. Plug it in and it will show up here.")
-    : fresh ? "" : "Waiting for the camera";
+    : fresh ? "" : Date.now() - waitingSince < 15000 ? "Waiting for the camera"
+    : "The camera is online, but its Wi-Fi is too slow to send video. Try it 2 to 4 metres from the router, or unplug it for 5 seconds.";
+  if (fresh || off || !state.online || $("live").hidden) waitingSince = Date.now();
   if ($("stage-note").textContent !== note) $("stage-note").textContent = note;
   $("stage-cover").hidden = !note;
   $("stage-cover").style.background = off ? "#0c1320" : "";
@@ -411,6 +413,7 @@ function renderHealth() {
   if (hp) {
     facts.push(["Wi-Fi signal", `${signal(hp.rssi)} (${hp.rssi} dBm)`]);
     if (hp.sendMs) facts.push(["Time to send a frame", `${hp.sendMs} ms`]);
+    if (hp.level >= 0) facts.push(["Picture", ["640 × 480", "640 × 480, lighter", "320 × 240", "320 × 240, lighter"][hp.level]]);
     if (state.online) facts.push(["Running for", length(hp.uptime * 1000 + Date.now() - hp.at).replace(/^(\d{2,}) min.*/, (_, m) => (m >= 1440 ? `${Math.floor(m / 1440)} days` : m >= 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m} min`))]);
   }
   $("health").replaceChildren(...facts.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));

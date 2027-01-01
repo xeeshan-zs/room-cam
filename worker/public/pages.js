@@ -48,7 +48,8 @@ const TOPICS = [
     points(["Look at ", b("Time to send a frame"), " in Settings, under Camera. Under 150 ms is good. Over 400 ms means the Wi-Fi is struggling."],
       "Move the camera away from the router and from USB 3 devices.",
       "In the router's 2.4 GHz settings, try channel 1, 6 or 11 and a width of 20 MHz.",
-      ["Set ", b("Quality"), " to Light."])]],
+      "The camera sends smaller pictures by itself when the Wi-Fi is slow, and sharper ones when it recovers.",
+      ["If it stays slow, set ", b("Quality"), " to Light."])]],
   ["offline", "about", "The camera says offline", () => [
     steps("Check that the red light is on. If not, try another cable or charger.", "Unplug it for 5 seconds and plug it back in. It reconnects in about 15 seconds.",
       "Check that the Wi-Fi works and hasn't changed its name or password. The camera needs 2.4 GHz.")]],

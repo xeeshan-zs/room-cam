@@ -2,6 +2,14 @@
 
 Every update to the project is listed here, newest first.
 
+## 1.5.0 (2 January 2027)
+
+- The camera adapts to its Wi-Fi: smaller, lighter pictures when sending is slow, sharper ones when it recovers.
+- Transmit power follows the distance to the router, and the camera uses the narrower 20 MHz channel.
+- A stuck camera sensor restarts by itself.
+- When the camera can't connect, Serial Monitor shows which step failed: router, internet, name lookup or server.
+- The app says when the camera's Wi-Fi is too slow, instead of only "Waiting for the camera".
+
 ## 1.4.0 (2 January 2027)
 
 - New glass look. The colours behind the panels come from the live picture of the room.

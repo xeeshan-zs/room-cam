@@ -158,9 +158,8 @@ export class Player extends EventTarget {
     const { clip, frames } = this, label = this.saveButton.lastChild;
     this.saveButton.disabled = true;
     try {
-      const first = await createImageBitmap(frames[0].blob);
-      const width = first.width & ~1, height = first.height & ~1;
-      first.close();
+      // The camera changes picture size with its Wi-Fi, so draw every frame at one size.
+      const width = 640, height = 480, page = new OffscreenCanvas(width, height), pen = page.getContext("2d");
       const config = { codec: "avc1.42001f", width, height, bitrate: 2_000_000, framerate: 5 };
       if (!(await VideoEncoder.isConfigSupported(config)).supported) throw new Error("This device can't make MP4 files.");
       const { Muxer, ArrayBufferTarget } = await import("./vendor/mp4-muxer.mjs");
@@ -176,7 +175,8 @@ export class Player extends EventTarget {
         let bitmap;
         try { bitmap = await createImageBitmap(blob); } catch { continue; }
         const next = frames[i + 1]?.at ?? at + 200;
-        const frame = new VideoFrame(bitmap, { timestamp: at * 1000, duration: Math.max(1, next - at) * 1000 });
+        pen.drawImage(bitmap, 0, 0, width, height);
+        const frame = new VideoFrame(page, { timestamp: at * 1000, duration: Math.max(1, next - at) * 1000 });
         encoder.encode(frame, { keyFrame: i % 25 === 0 });
         frame.close(); bitmap.close();
         lastAt = at;
