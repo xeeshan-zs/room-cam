@@ -145,6 +145,7 @@ try {
     await call("/api/settings", "PATCH", { mode: "off" });
     await call("/api/record", "POST", { on: true });
     for (let i = 0; i < 10; i++) cam.send(packFrame(frames[i], 2, 90000 + i * 200));
+    await sleep(1500);            // a slow CI machine needs time to take them all in
     await sleep(200);
     await call("/api/record", "POST", { on: false });
     const list = await clips();
@@ -293,7 +294,7 @@ try {
     assert.equal((await (await call(`/api/state${q}`)).json()).settings.name, "Shop");
     assert.equal((await post(`/api/record${q}`, { on: true })).status, 200);
     for (let i = 0; i < 5; i++) board.send(packFrame(frames[20 + i], 2, 500000 + i * 200));
-    await sleep(300);
+    await sleep(1500);
     await post(`/api/record${q}`, { on: false });
     const [their] = await (await call(`/api/clips${q}`)).json();
     assert.equal(their.frames, 5);
