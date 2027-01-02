@@ -163,6 +163,7 @@ function render() {
     : s.mode === "auto" ? `Starts at ${niceTime(s.start)}. Nothing is recorded until then.`
     : "Nothing is recorded. You can still watch live.";
 
+  renderLeaving();
   $("rec-badge").hidden = !state.recording;
   $("record").setAttribute("aria-pressed", String(state.manual));
   $("record").lastChild.textContent = state.manual ? "Stop" : "Record";
@@ -172,13 +173,27 @@ function render() {
   live.canvas.style.visibility = state.online || live.last ? "visible" : "hidden";
 }
 
+let leaveUntil = 0, leaveTimer;
+function renderLeaving() {
+  const left = Math.ceil((leaveUntil - Date.now()) / 1000);
+  const show = left > 0 && state.armed && state.online;
+  if (!show) { leaveUntil = 0; clearInterval(leaveTimer); }
+  $("leave").hidden = !show;
+  if (show) { $("leave-left").textContent = left; $("leave").style.setProperty("--left", left / 30); }
+}
+
 $("mode").addEventListener("click", async (e) => {
   const mode = e.target.closest("button")?.dataset.mode;
   if (!mode || mode === state.settings.mode) return;
   const was = state.armed;
   navigator.vibrate?.(12);
   await change({ mode });
-  if (!was && state.armed) toast("You have 30 seconds to leave the room.");
+  if (!was && state.armed && state.online) {
+    leaveUntil = Date.now() + 30000;
+    clearInterval(leaveTimer);
+    leaveTimer = setInterval(renderLeaving, 1000);
+    renderLeaving();
+  }
 });
 $("power").addEventListener("click", async () => {
   if (state.armed && !(await ask("Turn the camera off?", "It's guarding now. Guarding stops until you turn it back on.", "Turn off"))) return;
@@ -262,15 +277,29 @@ const count = (n) => `${n} recording${n === 1 ? "" : "s"}`;
 function renderToday() {
   const from = dayStart(Date.now()), list = onDay(from);
   strip($("today-strip"), from, list);
-  $("today-text").textContent = list.length ? `${count(list.length)}. Last one at ${clock(list[0].started)}.` : "No movement recorded today.";
+  $("today-count").textContent = list.length;
+  $("today-unit").textContent = list.length === 1 ? "recording" : "recordings";
+  $("today-text").textContent = list.length ? `Last one at ${clock(list[0].started)}` : "No movement recorded today";
 }
 
 // ==================== recordings page ====================
 
 const loadClips = attempt(async () => {
   clips = await api("/api/clips");
+  seedGlow();
   if (state) { renderToday(); renderRecordings(); }
 });
+function seedGlow() {
+  const newest = kept()[0], canvas = $("glow");
+  if (!newest || canvas.classList.contains("on")) return;
+  const picture = new Image();
+  picture.onload = () => {
+    if (canvas.classList.contains("on")) return;      // live video got there first
+    canvas.getContext("2d").drawImage(picture, 0, 0, 12, 9);
+    canvas.classList.add("on");
+  };
+  picture.src = `/api/clips/${newest.id}/thumb`;
+}
 function openClip(clip, list) { player.open(clip, [...list].sort((a, b) => a.started - b.started)); }
 player.addEventListener("changed", loadClips);
 
@@ -313,7 +342,7 @@ function renderRecordings() {
 const leftInTrash = (c) => Math.max(1, Math.ceil((c.deleted + TRASH_DAYS * DAY - Date.now()) / DAY));
 
 function clipRow(c) {
-  const note = view === "trash" ? `${longDay(c.started)}, ${leftInTrash(c)} day${leftInTrash(c) === 1 ? "" : "s"} left`
+  const note = view === "trash" ? `${new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(c.started)} · ${leftInTrash(c)} day${leftInTrash(c) === 1 ? "" : "s"} left`
     : `${c.kind === "manual" ? "Recorded by you, " : ""}${length(c.duration)}`;
   const main = h("button", { class: "open", onclick: () => {
     if (!selecting) return openClip(c, shown);
@@ -337,7 +366,7 @@ const chosen = () => shown.filter((c) => picked.has(c.id));
 
 function renderActions() {
   const trash = view === "trash", n = picked.size;
-  $("actions").hidden = !selecting;
+  $("actions").hidden = !selecting || !shown.length;
   if (busy) return;
   $("picked").textContent = `${n} selected`;
   $("pick-all").textContent = n && n === shown.length ? "None" : "All";

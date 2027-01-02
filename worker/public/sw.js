@@ -1,5 +1,5 @@
 // Keeps the app itself available offline. Video and API calls always go to the network.
-const CACHE = "room-v1.7.0";
+const CACHE = "room-v1.8.0";
 const SHELL = ["/", "/style.css", "/app.js", "/player.js", "/live.js", "/ui.js", "/pages.js", "/theme.js", "/video.js", "/push.js", "/fonts/schibsted-grotesk.woff2",
   "/vendor/mp4-muxer.mjs", "/manifest.webmanifest", "/icons/192.png"];
 

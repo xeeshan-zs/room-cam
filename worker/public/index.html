@@ -73,6 +73,7 @@
           <div class="guard glass">
             <h2 id="guard-title"></h2>
             <p id="guard-text" class="quiet"></p>
+            <p id="leave" class="leave" hidden><b id="leave-left"></b> seconds to leave the room</p>
             <div class="segment" role="radiogroup" aria-label="Guarding" id="mode">
               <button role="radio" data-mode="off">Off</button>
               <button role="radio" data-mode="auto">Schedule</button>
@@ -81,6 +82,7 @@
           </div>
           <div class="today glass">
             <h2>Today</h2>
+            <p class="lead"><b id="today-count">0</b> <span id="today-unit" class="quiet">recordings</span></p>
             <div id="today-strip" class="strip"></div>
             <p id="today-text" class="quiet"></p>
           </div>

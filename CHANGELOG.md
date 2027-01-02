@@ -2,6 +2,13 @@
 
 Every update to the project is listed here, newest first.
 
+## 1.8.0 (2 January 2027)
+
+- Live shows the guarding state and today's recording count in large type.
+- Turning guarding on counts down the 30 seconds you have to leave.
+- Panels glide in with a light sweep, and take the room's colours before live video starts.
+- Tidier player and trash on phones.
+
 ## 1.7.0 (2 January 2027)
 
 - Alerts can arrive as notifications from the app, without Telegram or a VPN. Turn them on under Settings > Alerts on each phone.
