@@ -1,0 +1,163 @@
+/* ==================== looks ====================
+   Glass is the default above. The others swap the colours, then the few shapes that make each one itself. */
+.looks { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; margin: .3rem 0 .8rem; }
+.looks button { display: grid; justify-items: center; gap: .4rem; padding: .5rem .2rem; border-radius: 14px; font-size: .82rem; font-weight: 600; }
+.looks button[aria-checked="true"] { background: var(--well); box-shadow: inset 0 0 0 2px var(--lamp); }
+.swatch { width: 100%; max-width: 3.6rem; aspect-ratio: 1; border: 1px solid var(--line); }
+.looks [data-look="glass"] .swatch { border-radius: 14px; background: linear-gradient(135deg, #f4cf94, #8fc3d6 55%, #b9c9ec); }
+.looks [data-look="oneui"] .swatch { border-radius: 38%; background: radial-gradient(circle at 50% 68%, #0381fe 0 26%, #f1f1f3 28%); }
+.looks [data-look="material"] .swatch { border-radius: 10px; background: conic-gradient(#006a62 0 50%, #cce8e4 0 75%, #4a6360 0); }
+.looks [data-look="nothing"] .swatch { border-radius: 50%; background: radial-gradient(circle, #d71921 0 14%, transparent 16%), radial-gradient(circle, #fff 35%, transparent 40%) 0 0 / 6px 6px, #0b0b0b; }
+:root[data-look] .looks button { border-radius: 14px; }
+
+:root[data-look="oneui"] {
+  --wall: #f1f1f3; --glass: #fff; --glass-strong: #fcfcfd; --solid: #fff; --edge: transparent; --rim: transparent; --shade: none;
+  --well: #e8e8ec; --ink: #101012; --soft: #5b5b63; --line: #dcdce1; --lamp: #0068d6; --mark: #0381fe; --press: #0068d6; --on-press: #fff;
+}
+:root[data-look="oneui"][data-theme="dark"] {
+  --wall: #0f0f11; --glass: #1d1d20; --glass-strong: #222226; --solid: #1d1d20; --well: #303035; --ink: #f6f6f8; --soft: #ababb3; --line: #38383e;
+  --lamp: #4da3ff; --mark: #4da3ff; --press: #4da3ff; --on-press: #04101f;
+}
+:root[data-look="material"] {
+  --wall: #f5faf9; --glass: #e9f0ef; --glass-strong: #e3eae9; --solid: #e9f0ef; --edge: transparent; --rim: transparent;
+  --shade: 0 1px 2px rgb(0 0 0 / .14), 0 1px 3px 1px rgb(0 0 0 / .06);
+  --well: #cce8e4; --ink: #161d1c; --soft: #3f4947; --line: #bec9c6; --lamp: #006a62; --mark: #006a62; --press: #006a62; --on-press: #fff;
+}
+:root[data-look="material"][data-theme="dark"] {
+  --wall: #0f1514; --glass: #1b2120; --glass-strong: #252b2a; --solid: #1b2120; --well: #334b47; --ink: #dee4e2; --soft: #bec9c6; --line: #3f4947;
+  --lamp: #82d5c8; --mark: #82d5c8; --press: #82d5c8; --on-press: #003732;
+}
+:root[data-look="nothing"] {
+  --wall: #eeeeec; --glass: #fff; --glass-strong: #fff; --solid: #fff; --edge: transparent; --rim: #cfcfcc; --shade: none;
+  --well: #e4e4e1; --ink: #0b0b0b; --soft: #55555a; --line: #cfcfcc; --lamp: #c4141c; --mark: #d71921; --press: #0b0b0b; --on-press: #fff;
+}
+:root[data-look="nothing"][data-theme="dark"] {
+  --wall: #0b0b0b; --glass: #161616; --glass-strong: #161616; --solid: #161616; --rim: #2e2e2e; --well: #242424; --ink: #f5f5f3; --soft: #a4a4a4; --line: #333;
+  --lamp: #ff4b52; --mark: #ff3b42; --press: #f5f5f3; --on-press: #0b0b0b;
+}
+/* Flat looks: no room colours, blur, grain or light sweep. */
+:root:not([data-look="glass"]) .glow { display: none; }
+:root:not([data-look="glass"]) :is(.glass, .clips li, .sheet, .tabs) { background-image: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root:not([data-look="glass"]) :is(.guard, .today, .timeline)::after { content: none; }
+:root:not([data-look="glass"]) .dock button svg { box-sizing: content-box; border-radius: 999px; transition: background .2s, border-radius .2s; }
+.clips:empty { display: none; }
+
+/* ==================== One UI: a tall title to look at, controls low enough to reach ==================== */
+:root[data-look="oneui"] body { font-family: "SamsungOne", "One UI Sans", Roboto, system-ui, sans-serif; font-size: 1.03rem; }
+:root[data-look="oneui"] :is(.glass, .sheet, .stage, .player .screen) { border-radius: 28px; }
+:root[data-look="oneui"] :is(.primary, .plain, .danger, .segment, .segment::before, .segment button, .chip) { border-radius: 999px; }
+:root[data-look="oneui"] .primary, :root[data-look="oneui"] .plain { min-height: 52px; padding-inline: 1.7rem; }
+:root[data-look="oneui"] .chip { background: var(--glass); box-shadow: none; }
+:root[data-look="oneui"] .chip[aria-pressed="true"] { background: var(--press); }
+:root[data-look="oneui"] .page .guard h2 { font-size: 2.2rem; }
+:root[data-look="oneui"] .dock { padding: .7rem .3rem; }
+:root[data-look="oneui"] .dock button svg { padding: 13px; background: var(--well); }
+:root[data-look="oneui"] .group > h2, :root[data-look="oneui"] .today h2 { font-size: .95rem; color: var(--soft); letter-spacing: 0; }
+:root[data-look="oneui"] .row { min-height: 72px; }
+:root[data-look="oneui"] .switch { width: 46px; height: 24px; box-shadow: none; background: #8e8e96; }
+:root[data-look="oneui"] .switch::after { width: 22px; height: 22px; top: 1px; left: 1px; }
+:root[data-look="oneui"] .switch:checked { background: var(--press); }
+:root[data-look="oneui"] input[type="range"]::-webkit-slider-runnable-track { height: 22px; border-radius: 11px; box-shadow: none; }
+:root[data-look="oneui"] input[type="range"]::-webkit-slider-thumb { margin-top: 0; width: 22px; height: 22px; border: 3px solid var(--lamp); }
+/* Recordings sit together in one rounded list, split by hairlines. */
+:root[data-look="oneui"] .clips { gap: 0; background: var(--glass); border-radius: 28px; overflow: hidden; }
+:root[data-look="oneui"] .clips li { border: 0; border-radius: 0; box-shadow: none; background: none; }
+:root[data-look="oneui"] .clips li + li { border-top: 1px solid var(--line); }
+:root[data-look="oneui"] .clips img { border-radius: 20px; }
+
+/* ==================== Material: app bar, navigation bar, tonal controls ==================== */
+:root[data-look="material"] body { font-family: Roboto, "Google Sans", system-ui, sans-serif; }
+:root[data-look="material"] :is(h1, h2, h3) { font-weight: 400; letter-spacing: 0; }
+:root[data-look="material"] :is(.glass, .clips li, .clips .open, .stage, .player .screen) { border-radius: 16px; }
+:root[data-look="material"] .sheet { border-radius: 28px; }
+:root[data-look="material"] :is(.primary, .plain, .danger) { border-radius: 999px; min-height: 40px; font-weight: 500; letter-spacing: .01em; }
+:root[data-look="material"] .plain { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--lamp); }
+:root[data-look="material"] .chip { border-radius: 8px; background: none; min-height: 34px; }
+:root[data-look="material"] .chip[aria-pressed="true"] { background: var(--well); color: var(--ink); box-shadow: none; }
+:root[data-look="material"] .segment { background: none; padding: 0; border-radius: 999px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+:root[data-look="material"] .segment::before { inset: 0 auto 0 0; width: calc(100% / 3); border-radius: 0; background: var(--well); box-shadow: none; }
+:root[data-look="material"] .segment button { min-height: 44px; font-weight: 500; }
+:root[data-look="material"] .segment button + button { border-left: 1px solid var(--line); border-radius: 0; }
+:root[data-look="material"] .segment button[aria-checked="true"] { color: var(--ink); }
+:root[data-look="material"] .segment button[aria-checked="true"]::before { content: "✓ "; }
+:root[data-look="material"] .dock button svg { padding: 10px 16px; background: var(--well); }
+:root[data-look="material"] .dock button:active svg { border-radius: 12px; }
+:root[data-look="material"] .group > h2 { font-size: .9rem; font-weight: 600; color: var(--lamp); }
+:root[data-look="material"] .switch { width: 52px; height: 32px; background: var(--glass-strong); box-shadow: inset 0 0 0 2px var(--soft); }
+:root[data-look="material"] .switch::after { width: 16px; height: 16px; top: 8px; left: 8px; background: var(--soft); box-shadow: none; transition: all .2s; }
+:root[data-look="material"] .switch:checked { background: var(--press); box-shadow: none; }
+:root[data-look="material"] .switch:checked::after { width: 24px; height: 24px; top: 4px; left: 4px; background: var(--on-press); }
+:root[data-look="material"] input[type="range"]::-webkit-slider-runnable-track { height: 16px; border-radius: 8px; box-shadow: none; }
+:root[data-look="material"] input[type="range"]::-webkit-slider-thumb { width: 6px; height: 36px; margin-top: -10px; border-radius: 3px; background: var(--lamp); box-shadow: 0 0 0 4px var(--glass); }
+:root[data-look="material"] .tabs a[aria-current] { background: none; color: var(--ink); }
+
+/* ==================== Nothing: black, white, one red. Dots, hairlines and widgets ==================== */
+:root[data-look="nothing"] body { font-family: ui-monospace, "Roboto Mono", Consolas, monospace; font-size: .94rem;
+  background-image: radial-gradient(var(--line) 1px, transparent 1.5px); background-size: 14px 14px; }
+:root[data-look="nothing"] :is(h1, h2, h3, .chip, .primary, .plain, .danger) { text-transform: uppercase; letter-spacing: .06em; }
+:root[data-look="nothing"] :is(.glass, .sheet, .stage, .player .screen, .clips li, .clips .open) { border-radius: 24px; }
+:root[data-look="nothing"] :is(.primary, .plain, .danger, .segment, .segment::before, .segment button, .chip) { border-radius: 999px; }
+:root[data-look="nothing"] .chip { background: var(--glass); }
+:root[data-look="nothing"] .chip[aria-pressed="true"] { background: var(--press); }
+:root[data-look="nothing"] .segment { background: var(--glass); }
+:root[data-look="nothing"] :is(.page .guard h2, .lead b, .reading > header h2, .top h1, .page .list-head h2) {
+  background: radial-gradient(circle, var(--ink) 52%, transparent 60%) 0 0 / .09em .09em;
+  -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 900; }
+:root[data-look="nothing"] .top h1 { font-size: 1.7rem; }
+:root[data-look="nothing"] .page .guard h2 { font-size: 2.6rem; }
+:root[data-look="nothing"] .page :is(.group > h2, .today h2)::before { content: ""; display: inline-block; width: .45rem; height: .45rem; margin-right: .45rem; border-radius: 50%; background: var(--mark); }
+:root[data-look="nothing"] .today { display: grid; grid-template-columns: 1fr auto; align-items: start; }
+:root[data-look="nothing"] .today > :is(.strip, p.quiet) { grid-column: 1 / -1; }
+:root[data-look="nothing"] .lead { grid-column: 2; grid-row: 1; flex-direction: column; align-items: flex-end; gap: 0; }
+:root[data-look="nothing"] .lead b { font-size: 5rem; }
+:root[data-look="nothing"] .dock { background: none; border: 0; box-shadow: none; margin: .8rem 0 0; padding: 0; }
+:root[data-look="nothing"] .dock button { font-size: .68rem; text-transform: uppercase; white-space: nowrap; }
+:root[data-look="nothing"] .dock button svg { padding: 18px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--rim); }
+:root[data-look="nothing"] .dock button[aria-pressed="true"]:not(.star) svg { background: var(--mark); color: #fff; }
+:root[data-look="nothing"] .switch { background: var(--well); }
+:root[data-look="nothing"] .switch:checked { background: var(--mark); }
+:root[data-look="nothing"] input[type="range"]::-webkit-slider-runnable-track { height: 4px; box-shadow: none;
+  background: linear-gradient(to right, var(--lamp) var(--at), var(--line) var(--at)); }
+:root[data-look="nothing"] input[type="range"]::-webkit-slider-thumb { margin-top: -10px; background: var(--ink); box-shadow: none; }
+:root[data-look="nothing"] .strip { background: radial-gradient(var(--line) 1.5px, transparent 2px) 0 0 / 8px 8px; }
+/* Recordings are a wall of picture tiles. */
+:root[data-look="nothing"] .clips { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .6rem; }
+:root[data-look="nothing"] .clips li { position: relative; align-items: stretch; }
+:root[data-look="nothing"] .clips .open { grid-template-columns: 1fr; gap: .5rem; align-content: start; padding: .4rem .4rem .7rem; }
+:root[data-look="nothing"] .clips img { width: 100%; height: auto; aspect-ratio: 4 / 3; border-radius: 18px; }
+:root[data-look="nothing"] .clips .open > span { padding: 0 .4rem; font-size: .82rem; }
+:root[data-look="nothing"] .clips :is(.star, .tick) { position: absolute; top: .8rem; right: .8rem; width: 40px; height: 40px; margin: 0; padding: 0; display: grid; place-items: center; border-radius: 50%; background: rgb(0 0 0 / .6); color: #fff; pointer-events: auto; }
+:root[data-look="nothing"] .clips .tick { color: transparent; box-shadow: inset 0 0 0 2px #fff; pointer-events: none; }
+:root[data-look="nothing"] .clips .open[aria-pressed="true"] + .tick { background: var(--mark); color: #fff; box-shadow: none; }
+
+/* ==================== phone layouts. Wide screens keep the shared one. ==================== */
+@media (max-width: 899px) {
+  /* One UI: the title scrolls away; the bottom bar is flat and full width. */
+  :root[data-look="oneui"] .bar { position: static; }
+  :root[data-look="oneui"] .top { position: relative; justify-content: center; text-align: center; background: none; min-height: 11rem; padding: 2.5rem 3.5rem 1rem; }
+  :root[data-look="oneui"] .top h1 { font-size: 2.3rem; font-weight: 500; }
+  :root[data-look="oneui"] .status { justify-content: center; }
+  :root[data-look="oneui"] .top .round { position: absolute; right: 0; bottom: .2rem; }
+  /* Material: a flush top app bar and an 80px navigation bar. */
+  :root[data-look="material"] .tabs a svg { box-sizing: content-box; padding: 4px 20px; border-radius: 999px; }
+  :root[data-look="material"] .tabs a[aria-current] svg { background: var(--well); }
+  :root[data-look="material"] .bar { top: 0; margin: -.6rem -.8rem .6rem; }
+  :root[data-look="material"] .top { background: var(--wall); border: 0; border-radius: 0; box-shadow: none; padding: calc(env(safe-area-inset-top) + .7rem) .8rem .7rem 1rem; }
+  :root[data-look="material"] .top h1 { font-size: 1.4rem; }
+  :root[data-look] :is(.tabs) { -webkit-tap-highlight-color: transparent; }
+  :root[data-look="oneui"] .tabs, :root[data-look="material"] .tabs { bottom: 0; width: 100%; border: 0; border-radius: 0; box-shadow: none; padding: .6rem .5rem calc(env(safe-area-inset-bottom) + .6rem); }
+  :root[data-look="oneui"] .tabs { background: var(--wall); border-top: 1px solid var(--line); }
+  :root[data-look="oneui"] .tabs a[aria-current] { background: none; color: var(--ink); font-weight: 800; }
+  /* Nothing: no title card, and a small floating pill of icons. */
+  :root[data-look="nothing"] .bar { position: static; }
+  :root[data-look="nothing"] .top { background: none; border: 0; box-shadow: none; padding-inline: .4rem; }
+  :root[data-look="nothing"] .tabs { width: auto; gap: .4rem; padding: .4rem; border-radius: 999px; }
+  :root[data-look="nothing"] .tabs a { font-size: 0; width: 68px; height: 52px; justify-content: center; border-radius: 999px; padding: 0; }
+  :root[data-look="nothing"] .tabs a[aria-current] { background: var(--press); color: var(--on-press); }
+  :root[data-look="nothing"] .tabs a[aria-current] svg { color: var(--on-press); }
+}
+@media (min-width: 900px) {
+  :root[data-look] .tabs { border-radius: 0; }
+  :root[data-look="nothing"] .dock { margin: .9rem auto 0; }
+}
+@media (forced-colors: active) { :root[data-look="nothing"] :is(h1, h2, .lead b) { background: none; color: CanvasText; } }

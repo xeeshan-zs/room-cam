@@ -7,7 +7,7 @@
   // Each look has its own light and dark. These colour the phone's status bar.
   const COLORS = {
     glass: { light: "#d5e2e8", dark: "#17181b" }, oneui: { light: "#f1f1f3", dark: "#0f0f11" },
-    material: { light: "#fef7ff", dark: "#141218" }, nothing: { light: "#eeeeec", dark: "#0b0b0b" },
+    material: { light: "#f5faf9", dark: "#0f1514" }, nothing: { light: "#eeeeec", dark: "#0b0b0b" },
   };
   let choice = ["light", "dark", "auto"].includes(read("theme")) ? read("theme") : "auto";
   let guarding = read("guarding") === "1";

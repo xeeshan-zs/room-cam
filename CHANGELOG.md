@@ -2,6 +2,12 @@
 
 Every update to the project is listed here, newest first.
 
+## 1.10.0 (2 January 2027)
+
+- One UI, Material and Nothing each have their own layout and controls: a tall title in One UI, an app bar and navigation bar in Material, and picture tiles and round buttons in Nothing.
+- Material is teal instead of purple.
+- The name on the login and About pages is Zeeshan Sarfraz, and opens the portfolio website.
+
 ## 1.9.0 (2 January 2027)
 
 - Four looks under Settings > Theme: Glass, One UI, Material and Nothing. Each has light, dark and auto.
