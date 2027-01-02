@@ -1,11 +1,11 @@
 // Loads a recording and turns its saved pictures into a normal MP4, on this device.
-import { api, h, stamp } from "./ui.js";
+import { api, forCam, h, stamp } from "./ui.js";
 
 // Calls onFrames with each part as it arrives. Stops early once stillWanted() is false.
 export async function loadFrames(id, onFrames, stillWanted = () => true) {
   const { count } = await api(`/api/clips/${id}/chunks`);
   for (let seq = 0; seq < count; seq++) {
-    const res = await fetch(`/api/clips/${id}/chunks/${seq}`);
+    const res = await fetch(forCam(`/api/clips/${id}/chunks/${seq}`));
     if (!stillWanted()) return count;
     if (!res.ok) throw new Error("Part of this recording couldn't be loaded.");
     const buffer = await res.arrayBuffer(), view = new DataView(buffer), frames = [];

@@ -1,5 +1,5 @@
 // Keeps the app itself available offline. Video and API calls always go to the network.
-const CACHE = "room-v2.0.0";
+const CACHE = "room-v2.1.0";
 const SHELL = ["/", "/style.css", "/looks.css", "/app.js", "/player.js", "/live.js", "/ui.js", "/pages.js", "/theme.js", "/video.js", "/push.js", "/fonts/schibsted-grotesk.woff2",
   "/vendor/mp4-muxer.mjs", "/manifest.webmanifest", "/icons/192.png"];
 
@@ -24,10 +24,10 @@ self.addEventListener("push", (e) => e.waitUntil((async () => {
   } catch {}
   await self.registration.showNotification("Room camera", {
     body: alert.text || "Your camera sent an alert. Open the app to see it.",
-    image: alert.image, icon: "/icons/192.png", tag: "room", renotify: true,
+    image: alert.image, icon: "/icons/192.png", tag: `room-${alert.camera || 1}`, renotify: true, data: { camera: alert.camera },
   });
 })()));
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: "window" }).then(([open]) => (open ? open.focus() : self.clients.openWindow("/#recordings"))));
+  e.waitUntil(self.clients.matchAll({ type: "window" }).then(([open]) => (open ? open.focus() : self.clients.openWindow(e.notification.data?.camera ? `/?cam=${e.notification.data.camera}#recordings` : "/#recordings"))));
 });

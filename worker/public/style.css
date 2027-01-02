@@ -102,6 +102,10 @@ input[type="range"]::-moz-range-thumb { width: 24px; height: 24px; border: 0; bo
 .login-card label { font-weight: 620; margin-top: 1rem; }
 button.text { align-self: center; min-height: 44px; font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
 .login-card input[type="text"] { width: 100%; }
+.switcher { display: flex; gap: .4rem; overflow-x: auto; margin-bottom: .8rem; padding: 2px; scrollbar-width: none; }
+.switcher .chip { flex: none; max-width: 16rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.switcher .chip i { width: .5rem; height: .5rem; border-radius: 50%; background: var(--red); flex: none; }
+.switcher .chip.ok i { background: var(--green); }
 .row.account { flex-wrap: wrap; gap: .3rem; padding: .8rem 0; }
 .row.account > span:first-child { flex-basis: 100%; overflow-wrap: anywhere; }
 .row-buttons { display: flex; gap: .4rem; flex-wrap: wrap; }

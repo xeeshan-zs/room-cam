@@ -1,4 +1,4 @@
-import { $, h, icon, api, ask, attempt, ago, clock, dayStart, length, longDay, saveFile, size, stamp, toast } from "./ui.js";
+import { $, h, icon, api, ask, attempt, cam, forCam, showCamera, ago, clock, dayStart, length, longDay, saveFile, size, stamp, toast } from "./ui.js";
 import { Live } from "./live.js";
 import { Player } from "./player.js";
 import { buildAbout, buildGuide } from "./pages.js";
@@ -8,7 +8,7 @@ import * as push from "./push.js";
 const DAY = 86400000, TRASH_DAYS = 7;
 let waitingSince = Date.now(), state = null, clips = [], day = dayStart(Date.now()), installEvent = null, wakeLock = null;
 const live = new Live(), player = new Player();
-let me = null;
+let me = null, cameras = [];
 let view = "clips", selecting = false, busy = false, shown = [];
 const picked = new Set();
 
@@ -52,19 +52,23 @@ renderTheme();
 async function start() {
   try {
     me = await api("/api/me");
-    if (me.admin) state = await api("/api/state");
+    cameras = await api("/api/cameras");
+    if (cameras.length && !cameras.some((c) => c.id === cam)) return showCamera(cameras[0].id, location.hash);
+    if (cameras.length) state = await api("/api/state");
   } catch (e) {
     if (!$("login").hidden) return;
     return showLogin(e.message === "Log in first" ? "" : e.message);
   }
   $("login").hidden = true;
   $("app").hidden = false;
-  if (!me.admin) {          // no camera yet: only the account
+  if (!cameras.length) {          // no camera yet: only the account
     document.querySelector(".tabs").hidden = true;
     $("room-name").textContent = me.username;
     $("status").textContent = "No cameras yet";
     return route();
   }
+  localStorage.setItem("cam", cam);
+  renderSwitcher();
   live.start();
   route();
   render();
@@ -85,7 +89,7 @@ function showLogin(message = "") {
   $("login-error").textContent = message;
 }
 addEventListener("logged-out", () => showLogin());
-const entered = () => { history.replaceState(null, "", "/"); location.reload(); };   // a fresh page, nothing left from before
+const entered = () => { localStorage.removeItem("cam"); location.href = "/"; };   // a fresh page, nothing left from before
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("login-error").textContent = "";
@@ -131,6 +135,51 @@ $("join-form").addEventListener("submit", async (e) => {
   } catch (err) { $("join-error").textContent = err.message; }
 });
 
+// ---------- switching between cameras ----------
+function renderSwitcher() {
+  $("switch").hidden = cameras.length < 2;
+  $("switch").replaceChildren(...cameras.map((c) => h("button", { class: `chip${c.online ? " ok" : ""}`, "aria-pressed": String(c.id === cam),
+    "aria-label": `${c.name}, ${c.online ? "online" : "offline"}`, onclick: () => c.id !== cam && showCamera(c.id, location.hash) }, h("i", {}), c.name)));
+}
+setInterval(attempt(async () => {
+  if (cameras.length < 2 || document.hidden || $("app").hidden) return;
+  cameras = await api("/api/cameras");
+  renderSwitcher();
+}), 30000);
+
+// The lines a new board needs in its secrets.h.
+function showCode({ token }) {
+  const box = $("confirm"), lines = `#define CLOUD_HOST   "${location.host}"\n#define CAMERA_TOKEN "${token}"`;
+  box.onclose = () => location.reload();
+  box.replaceChildren(h("h2", {}, "Code for the new board"),
+    h("p", { class: "quiet" }, "Make a copy of the camera sketch folder. In its secrets.h, set your Wi-Fi and replace these two lines. Then upload it. Keep the token private."),
+    h("pre", {}, h("code", {}, lines)),
+    h("div", { class: "buttons" },
+      h("button", { class: "primary", onclick: attempt(async () => { await navigator.clipboard.writeText(lines); toast("Copied"); }) }, "Copy"),
+      h("button", { class: "plain", onclick: () => box.close() }, "Done")));
+  box.showModal();
+}
+function camerasGroup() {
+  const name = h("input", { type: "text", required: true, maxLength: 40, placeholder: "Front door", "aria-label": "Name of the new camera" });
+  const form = h("form", { class: "stack", onsubmit: attempt(async (e) => {
+    e.preventDefault();
+    const added = await api("/api/cameras", "POST", { name: name.value, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" });
+    showCode(added);
+  }) }, name, h("div", {}, h("button", { class: "primary" }, "Add camera")));
+  return group("Cameras", ...cameras.map((c) => h("div", { class: "row account" },
+    h("span", {}, c.name, h("small", {}, `${c.online ? "Online" : "Offline"}${c.id === cam ? ", showing now" : ""}`)),
+    h("div", { class: "row-buttons" },
+      c.id === cam ? null : h("button", { class: "plain", onclick: () => showCamera(c.id) }, "View"),
+      c.id === 1 ? null : h("button", { class: "plain", onclick: attempt(async () => showCode(await api(`/api/cameras/${c.id}/code`))) }, "Code"),
+      c.id === 1 ? null : h("button", { class: "plain", onclick: attempt(async () => {
+        if (!(await ask("Remove this camera?", `${c.name} and all its recordings are deleted. This can't be undone.`, "Remove"))) return;
+        await api(`/api/cameras/${c.id}`, "DELETE");
+        localStorage.removeItem("cam");
+        location.href = "/#settings";
+        if (c.id !== cam) location.reload();
+      }) }, "Remove")))), form);
+}
+
 // ==================== pages ====================
 
 const PAGES = ["live", "recordings", "guide", "about", "settings"];
@@ -147,7 +196,7 @@ function returnToSettings() {
 }
 function route() {
   if (page === "settings") settingsAt = scrollY;
-  page = me && !me.admin ? "settings" : PAGES.find((p) => `#${p}` === location.hash) || "live";
+  page = me && !state ? "settings" : PAGES.find((p) => `#${p}` === location.hash) || "live";
   for (const p of PAGES) $(p).hidden = p !== page;
   if (page === "guide") buildGuide();
   if (page === "about") buildAbout();
@@ -329,7 +378,7 @@ function strip(el, from, list) {
     const mark = el.querySelectorAll(".mark")[list.indexOf(c)], r = mark.getBoundingClientRect(), peek = $("peek");
     el.querySelector(".near")?.classList.remove("near");
     mark.classList.add("near");
-    const src = `/api/clips/${c.id}/thumb`;
+    const src = forCam(`/api/clips/${c.id}/thumb`);
     if (peek.firstElementChild.getAttribute("src") !== src) peek.firstElementChild.src = src;
     peek.lastElementChild.textContent = clock(c.started);
     peek.hidden = false;
@@ -366,7 +415,7 @@ function seedGlow() {
     canvas.getContext("2d").drawImage(picture, 0, 0, 12, 9);
     canvas.classList.add("on");
   };
-  picture.src = `/api/clips/${newest.id}/thumb`;
+  picture.src = forCam(`/api/clips/${newest.id}/thumb`);
 }
 function openClip(clip, list) { player.open(clip, [...list].sort((a, b) => a.started - b.started)); }
 player.addEventListener("changed", loadClips);
@@ -418,7 +467,7 @@ function clipRow(c) {
     main.setAttribute("aria-pressed", String(picked.has(c.id)));
     renderActions();
   } },
-    h("img", { src: `/api/clips/${c.id}/thumb`, alt: "", loading: "lazy", width: 112, height: 84 }),
+    h("img", { src: forCam(`/api/clips/${c.id}/thumb`), alt: "", loading: "lazy", width: 112, height: 84 }),
     h("span", {}, h("b", {}, clock(c.started)), h("span", { class: "quiet" }, note)));
   if (selecting) main.setAttribute("aria-pressed", String(picked.has(c.id)));
   return h("li", {}, main, selecting ? h("span", { class: "tick", icon: "check" })
@@ -546,13 +595,14 @@ function buildSettings() {
         installEvent ? h("button", { class: "primary", onclick: install }, "Install app") : null,
         h("button", { class: "plain", onclick: leave("/api/logout") }, "Log out"),
         h("button", { class: "plain", onclick: leave("/api/logout-all") }, "Log out everywhere")))];
-  if (!me.admin) {
-    $("settings").replaceChildren(group("No cameras yet", h("p", {}, "Adding your own cameras comes in the next update.")), theming, ...account);
+  if (!state) {
+    $("settings").replaceChildren(camerasGroup(), theming, ...account);
     return renderTheme();
   }
-  $("settings").replaceChildren(
+  $("settings").replaceChildren(...[
     theming,
-    accountsGroup(),
+    camerasGroup(),
+    me.admin ? accountsGroup() : null,
     group("Schedule",
       row("Start guarding", "Used when guarding is set to Schedule", time("start")),
       row("Stop guarding", null, time("end"))),
@@ -561,10 +611,10 @@ function buildSettings() {
       h("div", { class: "row" }, h("span", {}, "Areas to ignore", h("small", {}, "A fan, a curtain, a screen")), h("button", { class: "plain", onclick: editZones }, "Edit"))),
     group("Alerts",
       phoneRow(),
-      row("Photo on Telegram", state.telegram ? "When something moves" : state.telegramBot ? "Connect your chat below first" : "Add a bot token first", toggle("alerts")),
+      me.admin && row("Photo on Telegram", state.telegram ? "When something moves" : state.telegramBot ? "Connect your chat below first" : "Add a bot token first", toggle("alerts")),
       row("Wait between alerts", null, choose("cooldown", [[0, "No wait"], [1, "1 min"], [2, "2 min"], [5, "5 min"], [15, "15 min"], [60, "1 hour"]], Number)),
       row("Camera offline", "Tell me if it stops while guarding", toggle("offlineAlert")),
-      h("div", { class: "buttons" },
+      me.admin && h("div", { class: "buttons" },
         state.telegramBot ? h("button", { class: state.telegram ? "plain" : "primary", onclick: connectTelegram }, state.telegram ? "Change chat" : "Connect Telegram") : null,
         h("button", { class: "plain", disabled: !state.telegram, onclick: attempt(async () => { await api("/api/alert-test", "POST", {}); toast("Test alert sent"); }) }, "Test Telegram"))),
     group("Picture",
@@ -578,7 +628,7 @@ function buildSettings() {
     h("div", { class: "group glass phone-only" }, h("h2", {}, "Help"), h("div", { class: "links" },
       h("a", { href: "#guide" }, icon("guide"), "Guide", icon("more")),
       h("a", { href: "#about" }, icon("about"), "About", icon("more")))),
-    ...account);
+    ...account].filter(Boolean));
   renderHealth();
   renderTheme();
 }
@@ -622,7 +672,7 @@ function accountsGroup() {
       h("div", { class: "row-buttons" },
         h("button", { class: "plain", onclick: attempt(async () => { shareLink((await api(`/api/users/${u.id}/link`, "POST", {})).token); load(); }) }, u.joined ? "Reset link" : "New link"),
         h("button", { class: "plain", onclick: attempt(async () => {
-          if (!(await ask("Remove this account?", `${u.username || u.email} won't be able to log in.`, "Remove"))) return;
+          if (!(await ask("Remove this account?", `${u.username || u.email} won't be able to log in, and their cameras and recordings are deleted.`, "Remove"))) return;
           await api(`/api/users/${u.id}`, "DELETE");
           load();
         }) }, "Remove")))));
@@ -636,7 +686,7 @@ function accountsGroup() {
     load();
   }) }, email, h("div", {}, h("button", { class: "primary" }, "Invite")));
   load();
-  return group("Accounts", h("p", { class: "quiet" }, "Invited people can't see your camera."), list, form);
+  return group("Accounts", h("p", { class: "quiet" }, "Invited people see only their own cameras."), list, form);
 }
 
 function passwordForm() {

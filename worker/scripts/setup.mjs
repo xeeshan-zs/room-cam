@@ -39,6 +39,8 @@ if (spawnSync("npx wrangler whoami", { cwd: here, shell: true, encoding: "utf8" 
 say("Step 2 of 4: passwords.");
 const wifiName = old("WIFI_SSID") || await askFor("Wi-Fi name (2.4 GHz): ", (s) => s.length > 0, "Type the Wi-Fi name.");
 const wifiPass = old("WIFI_PASS") || await askFor("Wi-Fi password: ", (s) => s.length >= 8, "Wi-Fi passwords have at least 8 characters.");
+// A camera added in the app has its own token ("2.abc..."). Publishing it as the first one would break both.
+if (old("CAMERA_TOKEN").includes(".")) { console.error("secrets.h holds an added camera's token. Run setup with the first camera's secrets.h."); process.exit(1); }
 const viewPassword = await askFor("New password for the camera app (10 or more characters, not one you use elsewhere): ",
   (s) => s.length >= 10 && s !== wifiPass, "Use at least 10 characters, and not your Wi-Fi password.");
 const cameraToken = old("CAMERA_TOKEN") || randomBytes(24).toString("hex");

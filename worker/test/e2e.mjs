@@ -276,14 +276,58 @@ try {
     assert.deepEqual(await (await call("/api/me")).json(), { id: 1, username: "friend", email: "friend@example.test", admin: false });
     for (const [method, path] of [["GET", "/api/state"], ["GET", "/api/clips"], ["GET", "/api/clips/1/thumb"], ["GET", "/api/clips/1/chunks/0"],
       ["DELETE", "/api/clips/1"], ["PATCH", "/api/clips/1"], ["POST", "/api/clips/bulk"], ["PATCH", "/api/settings"], ["POST", "/api/record"],
-      ["POST", "/api/telegram/find"], ["POST", "/api/telegram/connect"], ["POST", "/api/alert-test"], ["GET", "/api/push/key"], ["GET", "/api/push/latest"],
-      ["POST", "/api/push/on"], ["GET", "/api/users"], ["POST", "/api/users"], ["DELETE", "/api/users/1"], ["POST", "/api/users/1/link"]]) {
+      ["POST", "/api/telegram/find"], ["POST", "/api/telegram/connect"], ["POST", "/api/alert-test"],
+      ["GET", "/api/users"], ["POST", "/api/users"], ["DELETE", "/api/users/1"], ["POST", "/api/users/1/link"]]) {
       assert.equal((await call(path, method, method === "GET" ? undefined : {})).status, 403, `${method} ${path}`);
     }
     await assert.rejects(new Promise((ok, no) => {
       const ws = new WebSocket(`${BASE.replace("http", "ws")}/ws/view`, { headers: { Cookie: cookie, Origin: BASE } });
       ws.on("open", ok); ws.on("error", no);
     }), /403/);
+
+    // Their own camera: separate recordings, and closed to everyone else, admin included.
+    const added = await (await post("/api/cameras", { name: "Shop", tz: "Asia/Karachi" })).json();
+    const q = `?cam=${added.id}`;
+    const board = await fakeCamera(BASE, added.token);
+    await assert.rejects(fakeCamera(BASE, `${added.id}.wrong`), /401/);
+    assert.equal((await (await call(`/api/state${q}`)).json()).settings.name, "Shop");
+    assert.equal((await post(`/api/record${q}`, { on: true })).status, 200);
+    for (let i = 0; i < 5; i++) board.send(packFrame(frames[20 + i], 2, 500000 + i * 200));
+    await sleep(300);
+    await post(`/api/record${q}`, { on: false });
+    const [their] = await (await call(`/api/clips${q}`)).json();
+    assert.equal(their.frames, 5);
+    assert.deepEqual(Buffer.from(await (await call(`/api/clips/${their.id}/thumb${q}`)).arrayBuffer()), frames[20]);
+    assert.deepEqual((await (await call("/api/cameras")).json()).map((c) => [c.name, c.online]), [["Shop", true]]);
+    assert.equal((await call("/api/state?cam=1")).status, 403);
+    assert.equal((await call("/api/state?cam=999")).status, 403);
+    assert.equal((await call("/api/cameras/1", "DELETE")).status, 404);
+    await post("/api/push/on", { endpoint: "http://127.0.0.1:8797/friend" });
+    await call(`/api/settings${q}`, "PATCH", { mode: "on" });
+    const before = pushes.length, sent = telegram.length;
+    board.send(packFrame(frames[0], 1 | 4, 600000)); board.send("M 0");
+    await until(() => pushes.length === before + 1, "their alert");
+    assert.equal(pushes.at(-1).url, "/friend", "only the owner's phone is told");
+    assert.equal(telegram.length, sent, "Telegram is admin's own");
+    assert.match((await (await call("/api/push/latest")).json()).text, /Shop/);
+
+    const friendCookie = cookie;
+    cookie = mine;
+    for (const path of [`/api/state${q}`, `/api/clips${q}`, `/api/clips/${their.id}/thumb${q}`]) assert.equal((await call(path)).status, 403, `admin: ${path}`);
+    assert.equal((await call(`/api/cameras/${added.id}`, "DELETE")).status, 404);
+    assert.equal((await (await call("/api/state")).json()).storage.cap, 4.2e9);
+    assert.ok((await (await call("/api/cameras")).json()).every((c) => c.name !== "Shop"));
+    cookie = "";
+    assert.equal((await call(`/api/state${q}`)).status, 401);
+    assert.equal((await call(`/api/state${q}`, "GET", undefined, { "X-Owner": "1" })).status, 401, "nobody else can claim to be the owner");
+    cookie = friendCookie;
+    assert.equal((await call(`/api/cameras/${added.id}`, "DELETE")).status, 200);
+    await until(() => board.readyState >= WebSocket.CLOSING, "removed camera disconnected");
+    await assert.rejects(fakeCamera(BASE, added.token), /401/);
+    assert.equal((await call(`/api/clips${q}`)).status, 403);
+    const again = await (await post("/api/cameras", { name: "Gate", tz: "UTC" })).json();
+    assert.notEqual(again.id, added.id);
+    const gate = await fakeCamera(BASE, again.token);
 
     const theirs = cookie;
     await post("/api/logout-all", {});
@@ -306,7 +350,10 @@ try {
     await call(`/api/users/${friend.id}`, "DELETE");
     cookie = signedIn;
     assert.equal((await call("/api/me")).status, 401, "a removed account is logged out");
+    await until(() => gate.readyState >= WebSocket.CLOSING, "their camera goes with them");
+    await assert.rejects(fakeCamera(BASE, again.token), /401/);
     cookie = mine;
+    assert.equal((await (await call("/api/state")).json()).storage.cap, 4.5e9);
     assert.notEqual(theirs, mine);
   });
 

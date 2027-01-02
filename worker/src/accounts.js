@@ -131,6 +131,7 @@ export class Accounts {
     if (this.row("SELECT 1 FROM users WHERE username = ? AND id != ?", username, user.id)) return json({ error: "That username is taken." }, 400);
     this.sql.exec("DELETE FROM links WHERE hash = ?", hash);
     this.sql.exec("UPDATE users SET username = ?, salt = ?, hash = ?, asked = 0 WHERE id = ?", username, salt, password, user.id);
+    await this.room.sessionsEnded(user.id);
     return json({ ok: true }, 200, { "Set-Cookie": await this.newCookie(user.id) });
   }
 
@@ -142,19 +143,18 @@ export class Accounts {
     if (checked instanceof Response) return checked.status === 401 ? json({ error: "Your current password isn't right." }, 403) : checked;
     if (me.admin) {
       await this.room.auth.change(next);
-      this.room.adminSessionsEnded();
     } else {
       const salt = random();
       this.sql.exec("UPDATE users SET salt = ?, hash = ? WHERE id = ?", salt, await slowHash(next, salt), me.id);
     }
+    await this.room.sessionsEnded(me.id);
     return json({ ok: true }, 200, { "Set-Cookie": await this.newCookie(me.id) });
   }
 
-  logoutAll(me) {
-    if (me.admin) {
-      this.room.set("adminGen", this.room.get("adminGen", 0) + 1);
-      this.room.adminSessionsEnded();
-    } else this.sql.exec("UPDATE users SET gen = gen + 1 WHERE id = ?", me.id);
+  async logoutAll(me) {
+    if (me.admin) this.room.set("adminGen", this.room.get("adminGen", 0) + 1);
+    else this.sql.exec("UPDATE users SET gen = gen + 1 WHERE id = ?", me.id);
+    await this.room.sessionsEnded(me.id);
   }
 
   // ---------- admin ----------
@@ -174,6 +174,8 @@ export class Accounts {
     if (!user) return json({ error: "That account is gone." }, 404);
     if (method === "POST" && match[2]) return json({ token: await this.makeLink(user.id) });
     if (method === "DELETE" && !match[2]) {
+      await this.room.sessionsEnded(user.id);
+      for (const id of this.room.owned(user.id)) await this.room.removeCamera(id);
       this.sql.exec("DELETE FROM links WHERE user = ?", user.id);
       this.sql.exec("DELETE FROM users WHERE id = ?", user.id);
       return json({ ok: true });

@@ -5,6 +5,11 @@ export const MIN_PASSWORD = 10;
 
 export const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
+// Camera 1 uses CAMERA_TOKEN. Every camera added in the app gets a token worked out from it.
+export async function cameraToken(env, id) {
+  return `${id}.${(await hmac(env.CAMERA_TOKEN, `camera:${id}`)).slice(0, 48)}`;
+}
+
 // Hash both sides first so the comparison takes the same time whatever the length.
 export async function sameSecret(a, b) {
   const [x, y] = await Promise.all([a, b].map((s) => crypto.subtle.digest("SHA-256", enc.encode(s))));

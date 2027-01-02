@@ -18,7 +18,7 @@ The glass picks up soft colours from the live picture. Choose a light or dark th
 - **Trash** that keeps deleted recordings for 7 days, and select several to act on at once
 - **Areas to ignore**, such as a fan or a curtain
 - **Guide** built into the app
-- **Accounts**: the admin invites people with a one-time link. Their own cameras come in a later update
+- **Accounts**: the admin invites people with a one-time link. Each account sees only its own cameras, up to 4
 - **Installable** on Android, iPhone and desktop
 
 ## How it works

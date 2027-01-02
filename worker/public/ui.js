@@ -1,6 +1,14 @@
-export const VERSION = "2.0.0";
+export const VERSION = "2.1.0";
 
 export const $ = (id) => document.getElementById(id);
+
+// The camera this page is showing. Switching loads the page again, so nothing from the last one is left.
+export const cam = Number(new URLSearchParams(location.search).get("cam") || localStorage.getItem("cam")) || 1;
+export const forCam = (path) => (cam === 1 || !/^\/(ws\/view|api\/(state|settings|record|clips))/.test(path) ? path : `${path}${path.includes("?") ? "&" : "?"}cam=${cam}`);
+export function showCamera(id, hash = "#live") {
+  localStorage.setItem("cam", id);
+  location.href = `/?cam=${id}${hash}`;
+}
 
 // Small element builder. Text is always set as text, never as HTML.
 export function h(tag, props = {}, ...children) {
@@ -64,7 +72,7 @@ export function toast(text) {
 export async function api(path, method = "GET", body) {
   let res;
   try {
-    res = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body) });
+    res = await fetch(forCam(path), { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body) });
   } catch { throw new Error("No internet connection."); }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== "/api/login") dispatchEvent(new Event("logged-out"));

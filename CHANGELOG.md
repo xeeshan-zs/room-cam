@@ -2,6 +2,13 @@
 
 Every update to the project is listed here, newest first.
 
+## 2.1.0 (2 January 2027)
+
+- Several cameras per account, each with its own live view, recordings, settings and alerts. Switch between them at the top of the app.
+- Add a camera in Settings: the app gives the two lines its board needs.
+- Invited people can add their own cameras. Nobody, including admin, can see another account's cameras in the app.
+- Up to 4 cameras per account and 8 on a server. Each added camera keeps up to 300 MB, taken from the first camera's share.
+
 ## 2.0.0 (2 January 2027)
 
 - Accounts. The first one is `admin`, with the password you already use. Admin invites people with a one-time link.

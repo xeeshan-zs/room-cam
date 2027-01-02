@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { Auth, cookie, hex } from "./auth.js";
+import { Auth, cameraToken, cookie, hex } from "./auth.js";
 import { Accounts } from "./accounts.js";
 import { isArmed, msToNextSwitch } from "./schedule.js";
 import { isPushAddress, newKeys, sendPush } from "./push.js";
@@ -11,7 +11,9 @@ const CHUNK_MS = 8000;
 const MAX_CLIP_MS = 10 * MINUTE;
 const MAX_MANUAL_MS = 5 * MINUTE;
 const TRASH_DAYS = 7;
-const MAX_PHONES = 10;
+const MAX_PHONES = 10;                                  // for each account
+const EXTRA_CAP = 0.3e9;                                // each added camera's share of the storage
+const MAX_CAMERAS = 8, MAX_EACH = 4;                    // on the whole server, and per account
 const ONLINE_MS = 75000;            // the camera pings every 20 s
 const MAX_UNREAD = 3;               // frames a slow viewer may have in flight
 
@@ -66,20 +68,31 @@ export class Room extends DurableObject {
     this.manualUntil = 0;
     this.unread = new WeakMap();
     this.health = this.get("health", null);
+    // The first Room also keeps the accounts, the phones and the list of cameras.
+    this.isHub = ctx.id.equals(env.ROOM.idFromName("room"));
+    this.info = this.isHub ? { id: 1, owner: 0 } : this.get("camera", null);
     this.auth = new Auth(env, () => this.get("password", null), (value) => this.set("password", value));
     // Answers the camera's pings without waking this object, which keeps idle time free.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
-    this.accounts = new Accounts(this);
     ctx.blockConcurrencyWhile(async () => {
-      // A new VIEW_PASSWORD set from the computer is a reset: forget the phones that were getting alerts.
+      if (!this.isHub) return;
+      this.accounts = new Accounts(this);
+      this.sql.exec("CREATE TABLE IF NOT EXISTS cameras (id INTEGER PRIMARY KEY, owner INTEGER NOT NULL)");
+      if (!this.sql.exec("SELECT name FROM pragma_table_info('phones')").toArray().some((c) => c.name === "owner")) {
+        this.sql.exec("ALTER TABLE phones ADD COLUMN owner INTEGER NOT NULL DEFAULT 0");
+      }
+      // A new VIEW_PASSWORD set from the computer is a reset: forget the phones that were getting admin's alerts.
       const print = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${env.CAMERA_TOKEN}:${env.VIEW_PASSWORD}`)));
-      if (this.get("adminPrint", print) !== print) this.sql.exec("DELETE FROM phones");
+      if (this.get("adminPrint", print) !== print) this.sql.exec("DELETE FROM phones WHERE owner = 0");
       this.set("adminPrint", print);
       this.pushKeys = this.get("pushKeys", null);
       if (!this.pushKeys) this.set("pushKeys", this.pushKeys = await newKeys());
       if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + MINUTE);
     });
   }
+
+  // Less for the first camera as others are added, so all of them fit the free 5 GB.
+  cap() { return this.isHub ? CAP_BYTES - this.get("extras", 0) * EXTRA_CAP : EXTRA_CAP; }
 
   get(key, fallback) {
     const row = this.sql.exec("SELECT value FROM kv WHERE key = ?", key).toArray()[0];
@@ -89,23 +102,95 @@ export class Room extends DurableObject {
     this.sql.exec("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", key, JSON.stringify(value));
   }
 
+  // ---------- cameras (first Room only) ----------
+  other(id) { return this.env.ROOM.get(this.env.ROOM.idFromName(`cam-${id}`)); }
+  owned(owner) {
+    const ids = this.sql.exec("SELECT id FROM cameras WHERE owner = ? ORDER BY id", owner).toArray().map((c) => c.id);
+    return owner === 0 ? [1, ...ids] : ids;
+  }
+
+  // Asked by the Worker before it lets anyone near an added camera. Admin gets no exception.
+  async access(cookies, id) {
+    const me = await this.accounts.who(new Request("https://room/", { headers: { Cookie: cookies } }));
+    if (!me) return { error: "Log in first", status: 401 };
+    return this.owned(me.id).includes(id) ? { owner: me.id } : { error: "That isn't your camera.", status: 403 };
+  }
+
   // Other devices must not keep watching or being told things. This one reconnects and signs up again.
-  adminSessionsEnded() {
-    this.sql.exec("DELETE FROM phones");
+  async sessionsEnded(owner) {
+    this.sql.exec("DELETE FROM phones WHERE owner = ?", owner);
+    for (const id of this.owned(owner)) {
+      if (id === 1) this.closeViewers(); else await this.other(id).closeViewers();
+    }
+  }
+  closeViewers() {
     for (const ws of this.ctx.getWebSockets("viewer")) { try { ws.close(4001, "Logged out"); } catch {} }
   }
 
+  async cameras(method, path, body, me) {
+    if (path === "/api/cameras" && method === "GET") {
+      return json(await Promise.all(this.owned(me.id).map((id) => (id === 1 ? this.summary() : this.other(id).summary()))));
+    }
+    if (path === "/api/cameras" && method === "POST") {
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      if (!RULES.name(name) || !RULES.tz(body.tz)) return json({ error: "Give the camera a name of up to 40 characters." }, 400);
+      const extras = this.get("extras", 0);
+      if (this.owned(me.id).length >= MAX_EACH) return json({ error: `One account can have ${MAX_EACH} cameras.` }, 409);
+      if (extras + 1 >= MAX_CAMERAS) return json({ error: "This server has as many cameras as its free storage allows." }, 409);
+      // Never delete the first camera's recordings to make room.
+      if (this.used > CAP_BYTES - (extras + 1) * EXTRA_CAP) return json({ error: "Storage is too full. Delete some recordings first." }, 409);
+      const id = this.get("lastCamera", 1) + 1;
+      this.set("lastCamera", id);            // never reused, so an old token can't reach a new camera
+      await this.other(id).setup({ id, owner: me.id }, name, body.tz);
+      this.sql.exec("INSERT INTO cameras (id, owner) VALUES (?, ?)", id, me.id);
+      this.set("extras", extras + 1);
+      return json({ id, token: await cameraToken(this.env, id) });
+    }
+    const match = /^\/api\/cameras\/(\d+)(\/code)?$/.exec(path), id = Number(match?.[1]);
+    if (!match || id === 1 || !this.owned(me.id).includes(id)) return json({ error: "That camera isn't yours to change." }, 404);
+    if (method === "GET" && match[2]) return json({ id, token: await cameraToken(this.env, id) });
+    if (method === "DELETE" && !match[2]) {
+      await this.removeCamera(id);
+      return json({ ok: true });
+    }
+    return json({ error: "Not found" }, 404);
+  }
+  async removeCamera(id) {
+    this.sql.exec("DELETE FROM cameras WHERE id = ?", id);
+    this.set("extras", Math.max(0, this.get("extras", 0) - 1));
+    await this.other(id).wipe();
+  }
+
+  // ---------- one camera, as seen by the first Room ----------
+  async setup(info, name, tz) {
+    this.set("camera", this.info = info);
+    this.settings = { ...DEFAULTS, name, tz };
+    this.set("settings", this.settings);
+    await this.scheduleAlarm();
+  }
+  summary() { return { id: this.info?.id, name: this.settings.name, online: this.online() }; }
+  async wipe() {
+    this.info = null;
+    this.clip = null;
+    this.used = 0;
+    this.closeViewers();
+    for (const ws of this.ctx.getWebSockets("camera")) { try { ws.close(4000, "Removed"); } catch {} }
+    for (const table of ["kv", "clips", "chunks"]) this.sql.exec(`DELETE FROM ${table}`);
+    this.settings = { ...DEFAULTS };
+    await this.ctx.storage.deleteAlarm();
+  }
+
   // ---------- phone notifications ----------
-  async phone(action, endpoint) {
+  async phone(action, endpoint, owner) {
     if (!isPushAddress(endpoint, this.env.PUSH_TEST_ORIGIN)) return json({ error: "This browser's notification service isn't supported." }, 400);
     if (action === "on") {
-      this.sql.exec("INSERT OR REPLACE INTO phones (endpoint, added) VALUES (?, ?)", endpoint, Date.now());
-      this.sql.exec("DELETE FROM phones WHERE endpoint NOT IN (SELECT endpoint FROM phones ORDER BY added DESC LIMIT ?)", MAX_PHONES);
+      this.sql.exec("INSERT OR REPLACE INTO phones (endpoint, added, owner) VALUES (?, ?, ?)", endpoint, Date.now(), owner);
+      this.sql.exec("DELETE FROM phones WHERE owner = ?1 AND endpoint NOT IN (SELECT endpoint FROM phones WHERE owner = ?1 ORDER BY added DESC LIMIT ?2)", owner, MAX_PHONES);
     } else if (action === "off") {
-      this.sql.exec("DELETE FROM phones WHERE endpoint = ?", endpoint);
+      this.sql.exec("DELETE FROM phones WHERE endpoint = ? AND owner = ?", endpoint, owner);
     } else if (action === "test") {
-      if (!this.sql.exec("SELECT 1 FROM phones WHERE endpoint = ?", endpoint).toArray().length) return json({ error: "Turn notifications on first." }, 409);
-      this.set("latestAlert", { text: "Test alert from your room camera. Notifications are working." });
+      if (!this.sql.exec("SELECT 1 FROM phones WHERE endpoint = ? AND owner = ?", endpoint, owner).toArray().length) return json({ error: "Turn notifications on first." }, 409);
+      this.set(`latestAlert:${owner}`, { text: "Test alert from your room camera. Notifications are working." });
       const status = await this.push(endpoint);
       if (status < 200 || status > 299) return json({ error: `The notification service refused it (${status || "no reply"}). Turn notifications off and on.` }, 502);
     } else return json({ error: "Not found" }, 404);
@@ -118,11 +203,17 @@ export class Room extends DurableObject {
     return status;
   }
 
-  // Every alert goes to each phone that asked, and to Telegram. Neither waits for the other.
-  async notify(text, { jpeg, clip, telegram = true } = {}) {
-    this.set("latestAlert", { text, image: clip ? `/api/clips/${clip}/thumb` : undefined });
-    const phones = this.sql.exec("SELECT endpoint FROM phones").toArray();
-    await Promise.allSettled([...phones.map((p) => this.push(p.endpoint)), telegram && this.telegram(text, jpeg)]);
+  // Every alert goes to its owner's phones, and admin's to Telegram too. Neither waits for the other.
+  async notify(text, { jpeg, telegram = true, clip } = {}) {
+    const alert = { text, jpeg, telegram, camera: this.info.id, clip };
+    if (this.isHub) return this.alert(this.info.owner, alert);
+    return this.env.ROOM.get(this.env.ROOM.idFromName("room")).alert(this.info.owner, alert);
+  }
+  async alert(owner, { text, jpeg, telegram, camera, clip }) {
+    const image = clip ? `/api/clips/${clip}/thumb?cam=${camera}` : undefined;
+    this.set(`latestAlert:${owner}`, { text, image, camera });
+    const phones = this.sql.exec("SELECT endpoint FROM phones WHERE owner = ?", owner).toArray();
+    await Promise.allSettled([...phones.map((p) => this.push(p.endpoint)), telegram && owner === 0 && this.telegram(text, jpeg)]);
   }
 
   // ---------- state ----------
@@ -155,7 +246,7 @@ export class Room extends DurableObject {
       type: "state", settings: this.settings, armed: isArmed(this.settings), online: this.online(),
       lastSeen: this.lastSeen(), recording: this.clip?.kind || null,
       manual: Date.now() < this.manualUntil, health: this.health,
-      storage: { used: this.used, cap: CAP_BYTES }, telegram: !!(this.env.TELEGRAM_BOT_TOKEN && this.chatId()), telegramBot: !!this.env.TELEGRAM_BOT_TOKEN,
+      storage: { used: this.used, cap: this.cap() }, telegram: !!(this.isHub && this.env.TELEGRAM_BOT_TOKEN && this.chatId()), telegramBot: this.isHub && !!this.env.TELEGRAM_BOT_TOKEN,
     };
   }
 
@@ -173,13 +264,8 @@ export class Room extends DurableObject {
   }
 
   // ---------- requests ----------
-  async fetch(request) {
-    const url = new URL(request.url);
-    const path = url.pathname;
-    if (path === "/ws/camera") return this.connect(request, true);   // its token was checked by the Worker
-    const method = request.method;
-    const body = method === "GET" || method === "DELETE" ? {} : (await request.json().catch(() => null)) ?? {};
-
+  // Accounts, phones and the camera list. Returns nothing if the request is for the first camera itself.
+  async hubRequest(request, path, method, body) {
     const accounts = this.accounts;
     if (path === "/api/login" && method === "POST") return accounts.login(request, body);
     if (["/api/link", "/api/join", "/api/forgot"].includes(path) && method === "POST") return accounts.public(request, path, body);
@@ -190,12 +276,41 @@ export class Room extends DurableObject {
     const out = { "Set-Cookie": cookie("", 0), "Clear-Site-Data": '"cache"' };
     if (path === "/api/me") return json(me);
     if (path === "/api/logout" && method === "POST") return json({ ok: true }, 200, out);
-    if (path === "/api/logout-all" && method === "POST") { accounts.logoutAll(me); return json({ ok: true }, 200, out); }
+    if (path === "/api/logout-all" && method === "POST") { await accounts.logoutAll(me); return json({ ok: true }, 200, out); }
     if (path === "/api/password" && method === "POST") return accounts.changePassword(request, me, body);
+    if (path === "/api/cameras" || path.startsWith("/api/cameras/")) return this.cameras(method, path, body, me);
+    if (path === "/api/push/key" && method === "GET") return json({ key: this.pushKeys.publicKey });
+    if (path === "/api/push/latest" && method === "GET") return json(this.get(`latestAlert:${me.id}`, {}));
+    if (path.startsWith("/api/push/") && method === "POST") return this.phone(path.slice(10), body.endpoint, me.id);
 
-    // Everything below is admin's: the accounts, and the camera. Anyone else stops here.
-    if (!me.admin) return json({ error: "Your account has no camera yet." }, 403);
+    // Everything below is admin's: the accounts, Telegram and the first camera. Anyone else stops here.
+    if (!me.admin) return json({ error: "That isn't your camera." }, 403);
     if (path === "/api/users" || path.startsWith("/api/users/")) return accounts.manage(method, path, body);
+    if (path === "/api/telegram/find" && method === "POST") return this.findChat();
+    if (path === "/api/telegram/connect" && method === "POST") {
+      if (!/^\d{1,20}$/.test(body.id)) return json({ error: "That isn't a chat." }, 400);
+      this.set("telegramChat", body.id);
+      this.tellViewers();
+      return json(this.state());
+    }
+    if (path === "/api/alert-test" && method === "POST") {
+      const error = await this.telegram("Test alert from your room camera. Alerts are working.");
+      return error ? json({ error }, 502) : json({ ok: true });
+    }
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (path === "/ws/camera") return this.info ? this.connect(request, true) : json({ error: "That camera was removed." }, 401);   // its token was checked by the Worker
+    const method = request.method;
+    const body = method === "GET" || method === "DELETE" ? {} : (await request.json().catch(() => null)) ?? {};
+    if (this.isHub) {
+      const answer = await this.hubRequest(request, path, method, body);
+      if (answer) return answer;
+    } else if (!this.info || request.headers.get("X-Owner") !== String(this.info.owner)) {
+      return json({ error: "That isn't your camera." }, 403);
+    }
     if (path === "/ws/view") return this.connect(request, false);
 
     if (path === "/api/state") return json(this.state());
@@ -323,7 +438,7 @@ export class Room extends DurableObject {
       this.tellViewers();
       if (this.get("offlineTold", false)) {
         this.set("offlineTold", false);
-        this.ctx.waitUntil(this.notify("Your room camera is back online."));
+        this.ctx.waitUntil(this.notify(`${this.settings.name}: the camera is back online.`));
       }
     } else {
       server.send(JSON.stringify(this.state()));
@@ -416,7 +531,7 @@ export class Room extends DurableObject {
     }
     if (!clip) {
       this.makeSpace();
-      if (this.used >= CAP_BYTES) return;      // everything left is starred
+      if (this.used >= this.cap()) return;      // everything left is starred
       const started = Date.now() - age;
       const { id } = this.sql.exec("INSERT INTO clips (started, kind) VALUES (?, ?) RETURNING id", started, kind).one();
       clip = this.clip = { id, kind, clock, started, seq: 0, parts: [], size: 0, flushedAt: 0, frames: 0, duration: 0, bytes: 0 };
@@ -470,7 +585,7 @@ export class Room extends DurableObject {
   }
 
   makeSpace() {
-    while (this.used > CAP_BYTES) {
+    while (this.used > this.cap()) {
       // The trash goes first, then the oldest unstarred recording.
       const oldest = this.sql.exec(`SELECT id, bytes FROM clips WHERE (starred = 0 OR deleted > 0) AND id != ?
         ORDER BY deleted = 0, started LIMIT 1`, this.clip?.id ?? -1).toArray()[0];
@@ -495,6 +610,7 @@ export class Room extends DurableObject {
   }
 
   async alarm() {
+    if (!this.info) return;      // removed
     this.cleanUp();
     const online = this.online();
     if (online) this.set("lastSeen", this.lastSeen()); else this.endClip();
@@ -504,7 +620,7 @@ export class Room extends DurableObject {
     const seen = this.lastSeen();
     if (!online && seen && s.offlineAlert && isArmed(s) && Date.now() - seen > 3 * MINUTE && !this.get("offlineTold", false)) {
       this.set("offlineTold", true);
-      await this.notify("Your room camera went offline while it was guarding. Check its power and Wi-Fi.");
+      await this.notify(`${s.name}: the camera went offline while it was guarding. Check its power and Wi-Fi.`);
     }
     await this.scheduleAlarm();
   }

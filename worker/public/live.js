@@ -1,4 +1,4 @@
-import { $ } from "./ui.js";
+import { $, forCam } from "./ui.js";
 
 // One connection carries state updates and, while the live page is open, video frames.
 export class Live extends EventTarget {
@@ -18,7 +18,7 @@ export class Live extends EventTarget {
 
   open() {
     if (this.ws || !this.active || document.hidden) return;
-    const ws = (this.ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/view`));
+    const ws = (this.ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}${forCam("/ws/view")}`));
     ws.binaryType = "arraybuffer";
     ws.onopen = () => { this.retry = 1000; this.sendWant(); };
     ws.onmessage = (e) => (typeof e.data === "string" ? this.dispatchEvent(new CustomEvent("message", { detail: JSON.parse(e.data) })) : this.frame(e.data));

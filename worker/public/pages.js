@@ -45,7 +45,10 @@ const TOPICS = [
     p("Where Telegram is blocked, you need a VPN on your phone to read alerts. The camera doesn't need one.")]],
   ["accounts", "lock", "Invite other people", () => [
     steps(["As admin, open ", b("Settings"), ", then ", b("Accounts"), "."], ["Type their email and tap ", b("Invite"), "."], "Send them the link. It works once, for 48 hours."),
-    p("They can't see your camera. Adding their own comes in a later update.")]],
+    p("They see only their own cameras.")]],
+  ["cameras", "live", "Add another camera", () => [
+    steps(["In Settings, under ", b("Cameras"), ", type a name and tap ", b("Add camera"), "."], "Copy the two lines shown into secrets.h in a copy of the sketch folder, with that place's Wi-Fi.", "Upload it to the new board."),
+    p("One account can have 4 cameras. Each added one keeps up to 300 MB of recordings. Removing it deletes them.")]],
   ["off", "power", "Turn the camera off", () => [
     p("Tap ", b("Turn off"), " on the Live page. The camera sensor stops, and the server refuses any video until you tap ", b("Turn on"), ". Guarding and schedules wait until then.")]],
   ["password", "lock", "Change or reset the password", () => [
