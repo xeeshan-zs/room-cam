@@ -35,6 +35,9 @@ const TOPICS = [
     points(["Lower ", b("Sensitivity"), " in Settings if it records nothing useful. Raise it if it misses you."],
       ["Use ", b("Areas to ignore"), " to paint over a fan, a curtain or a screen."],
       "Night pictures are grainy. Leave a small light on for better results."), go("#settings", "Go to Settings")]],
+  ["notify", "phone", "Get alerts without a VPN", () => [
+    steps(["In Settings, under Alerts, turn on ", b("Notifications on this phone"), " and allow them."], ["Tap ", b("Test notification"), "."]),
+    p("On iPhone, add the app to your Home Screen first. If Android delivers them late, turn off battery saving for the app or Chrome."), go("#settings", "Go to Settings")]],
   ["telegram", "send", "Get alerts on Telegram", () => [
     steps(["In Telegram, message ", b("@BotFather"), " and send ", h("code", {}, "/newbot"), ". Copy the token it gives you."],
       ["On the computer, in the project's ", h("code", {}, "worker"), " folder, run this and paste the token when it asks:", code("npx wrangler secret put TELEGRAM_BOT_TOKEN"), "Type that line exactly as it is. The token goes in only when it asks for the value."],
@@ -83,7 +86,7 @@ export function buildAbout() {
           spot("live", "Camera", "An ESP32-S3 board with a small camera looks for movement by itself."),
           spot("lock", "Encrypted link", "It connects out to the server, so nothing at home is open to the internet."),
           spot("cloud", "Cloudflare", "A Worker passes on live video and stores recordings on the free plan."),
-          spot("phone", "Your phone", "This app shows it, and Telegram brings the alerts."))),
+          spot("phone", "Your phone", "This app shows it. Alerts arrive as notifications or on Telegram."))),
       h("div", { class: "glass card" }, h("h3", {}, "Privacy"),
         h("p", {}, "Video goes only to your own Cloudflare account. It's sent only while you watch or while something moves, and this app has no ads or tracking."),
         h("p", { class: "quiet" }, "It isn't end-to-end encrypted, so whoever controls the Cloudflare account can see it. This is a hobby project, not a certified alarm.")),

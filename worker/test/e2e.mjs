@@ -24,8 +24,13 @@ const bot = http.createServer((req, res) => {
   req.on("data", (d) => parts.push(d)).on("end", () => { telegram.push({ url: req.url, body: Buffer.concat(parts).toString("latin1") }); res.end(JSON.stringify(req.url.endsWith("getUpdates") ? { ok: true, result: [{ message: { chat: { id: 77, type: "private", first_name: "Test" } } }] } : {})); });
 }).listen(8798);
 
+const pushes = [];
+let pushStatus = 201;
+const pushService = http.createServer((req, res) => { pushes.push({ url: req.url, headers: req.headers }); res.statusCode = pushStatus; res.end(); }).listen(8797);
+const PHONE = "http://127.0.0.1:8797/phone-1";
+
 const store = mkdtempSync(join(tmpdir(), "room-"));
-const vars = { VIEW_PASSWORD: PASSWORD, CAMERA_TOKEN: TOKEN, TELEGRAM_BOT_TOKEN: "1:test", TELEGRAM_CHAT_ID: "5", TELEGRAM_API: "http://127.0.0.1:8798" };
+const vars = { VIEW_PASSWORD: PASSWORD, CAMERA_TOKEN: TOKEN, TELEGRAM_BOT_TOKEN: "1:test", TELEGRAM_CHAT_ID: "5", TELEGRAM_API: "http://127.0.0.1:8798", PUSH_TEST_ORIGIN: "http://127.0.0.1:8797" };
 const server = spawn("npx", ["wrangler", "dev", "--port", PORT, "--persist-to", store, ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])],
   { shell: process.platform === "win32", detached: process.platform !== "win32", env: { ...process.env, CI: "1" } });
 let log = "";
@@ -50,7 +55,7 @@ try {
   await until(() => fetch(BASE).then((r) => r.ok, () => false), "server start", 60000);
 
   await step("nothing is open without logging in", async () => {
-    for (const p of ["/api/state", "/api/clips", "/api/clips/1/thumb"]) assert.equal((await call(p)).status, 401, p);
+    for (const p of ["/api/state", "/api/clips", "/api/clips/1/thumb", "/api/push/key", "/api/push/latest"]) assert.equal((await call(p)).status, 401, p);
     assert.equal((await call("/api/record", "POST", { on: true })).status, 401);
     await assert.rejects(fakeCamera(BASE, "wrong-token"), /401/);
   });
@@ -188,6 +193,37 @@ try {
     assert.match(telegram.at(-1).body, /name="chat_id"\r\n\r\n77/);
   });
 
+  await step("phone notifications are signed, work without Telegram, and forget dead phones", async () => {
+    const push = (action, endpoint = PHONE) => call(`/api/push/${action}`, "POST", { endpoint });
+    for (const bad of ["https://evil.example/x", "http://fcm.googleapis.com/x", 5]) assert.equal((await push("on", bad)).status, 400);
+    assert.equal((await push("test")).status, 409);
+    assert.equal((await push("on")).status, 200);
+    assert.equal((await push("test")).status, 200);
+    const { key } = await (await call("/api/push/key")).json();
+    const [, jwt, k] = /^vapid t=([^,]+), k=(.+)$/.exec(pushes[0].headers.authorization);
+    assert.equal(k, key);
+    const [head, claims, signature] = jwt.split(".");
+    const publicKey = await crypto.subtle.importKey("raw", Buffer.from(key, "base64url"), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    assert.ok(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, publicKey, Buffer.from(signature, "base64url"), Buffer.from(`${head}.${claims}`)));
+    assert.equal(JSON.parse(Buffer.from(claims, "base64url")).aud, "http://127.0.0.1:8797");
+
+    await call("/api/settings", "PATCH", { mode: "on", cooldown: 0, alerts: false });
+    const sent = telegram.length;
+    cam.send(packFrame(frames[0], 1 | 4, 300000)); cam.send("M 0");
+    await until(() => pushes.length === 2, "motion push");
+    assert.equal(telegram.length, sent, "Telegram photo is switched off");
+    const latest = await (await call("/api/push/latest")).json();
+    assert.match(latest.text, /^Something moved/);
+    assert.equal((await call(latest.image)).status, 200);
+    await call("/api/settings", "PATCH", { mode: "off", cooldown: 2, alerts: true });
+
+    pushStatus = 410;
+    assert.equal((await push("test")).status, 502);
+    assert.equal((await push("test")).status, 409, "a gone phone is removed");
+    pushStatus = 201;
+    await push("on");
+  });
+
   await step("bad settings are refused", async () => {
     for (const bad of [{ mode: "x" }, { sensitivity: 9 }, { start: "25:00" }, { tz: "Mars/Base" }, { mask: "zz" }, { __proto__x: 1 }, { keepDays: 0 }]) {
       assert.equal((await call("/api/settings", "PATCH", bad)).status, 400, JSON.stringify(bad));
@@ -215,6 +251,7 @@ try {
     assert.equal(res.status, 200);
     cookie = res.headers.get("set-cookie").split(";")[0];
     assert.equal((await call("/api/state")).status, 200);
+    assert.equal((await call("/api/push/test", "POST", { endpoint: PHONE })).status, 409, "other phones stop getting alerts");
     const fresh = cookie; cookie = old;
     assert.equal((await call("/api/state")).status, 401, "the old session should stop working");
     assert.equal((await call("/api/login", "POST", { password: PASSWORD })).status, 401, "the old password too");
@@ -234,6 +271,7 @@ try {
   console.error(e, "\n--- server log ---\n", log.slice(-3000));
 } finally {
   bot.close(); bot.closeAllConnections();
+  pushService.close(); pushService.closeAllConnections();
   if (process.platform === "win32") spawn("taskkill", ["/pid", server.pid, "/t", "/f"]); else process.kill(-server.pid);
   await sleep(500);
   try { rmSync(store, { recursive: true, force: true }); } catch {}

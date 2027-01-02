@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Auth, MIN_PASSWORD, cookie } from "./auth.js";
 import { isArmed, msToNextSwitch } from "./schedule.js";
+import { isPushAddress, newKeys, sendPush } from "./push.js";
 
 const MINUTE = 60000, DAY = 86400000;
 const CAP_BYTES = 4.5e9;            // the free plan allows 5 GB
@@ -9,6 +10,7 @@ const CHUNK_MS = 8000;
 const MAX_CLIP_MS = 10 * MINUTE;
 const MAX_MANUAL_MS = 5 * MINUTE;
 const TRASH_DAYS = 7;
+const MAX_PHONES = 10;
 const ONLINE_MS = 75000;            // the camera pings every 20 s
 const MAX_UNREAD = 3;               // frames a slow viewer may have in flight
 
@@ -49,6 +51,7 @@ export class Room extends DurableObject {
         kind TEXT NOT NULL, starred INTEGER NOT NULL DEFAULT 0, thumb BLOB);
       CREATE INDEX IF NOT EXISTS clips_started ON clips (started);
       CREATE TABLE IF NOT EXISTS chunks (clip INTEGER NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (clip, seq));
+      CREATE TABLE IF NOT EXISTS phones (endpoint TEXT PRIMARY KEY, added INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS logins (ip TEXT PRIMARY KEY, fails INTEGER NOT NULL, until INTEGER NOT NULL);
     `);
     // Added after 1.5.0: when a clip was moved to the trash, and when it was last taken out.
@@ -66,6 +69,8 @@ export class Room extends DurableObject {
     // Answers the camera's pings without waking this object, which keeps idle time free.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     ctx.blockConcurrencyWhile(async () => {
+      this.pushKeys = this.get("pushKeys", null);
+      if (!this.pushKeys) this.set("pushKeys", this.pushKeys = await newKeys());
       if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + MINUTE);
     });
   }
@@ -99,9 +104,40 @@ export class Room extends DurableObject {
     const refused = await this.tryPassword(request, current);
     if (refused) return refused.status === 401 ? json({ error: "Your current password isn't right." }, 403) : refused;
     await this.auth.change(next);
+    this.sql.exec("DELETE FROM phones");   // the app adds this device back
     // Other devices are logged out now, so cut their live video too. This one reconnects with its new session.
     for (const ws of this.ctx.getWebSockets("viewer")) { try { ws.close(4001, "Password changed"); } catch {} }
     return json({ ok: true }, 200, { "Set-Cookie": await this.auth.newCookie() });
+  }
+
+  // ---------- phone notifications ----------
+  async phone(action, endpoint) {
+    if (!isPushAddress(endpoint, this.env.PUSH_TEST_ORIGIN)) return json({ error: "This browser's notification service isn't supported." }, 400);
+    if (action === "on") {
+      this.sql.exec("INSERT OR REPLACE INTO phones (endpoint, added) VALUES (?, ?)", endpoint, Date.now());
+      this.sql.exec("DELETE FROM phones WHERE endpoint NOT IN (SELECT endpoint FROM phones ORDER BY added DESC LIMIT ?)", MAX_PHONES);
+    } else if (action === "off") {
+      this.sql.exec("DELETE FROM phones WHERE endpoint = ?", endpoint);
+    } else if (action === "test") {
+      if (!this.sql.exec("SELECT 1 FROM phones WHERE endpoint = ?", endpoint).toArray().length) return json({ error: "Turn notifications on first." }, 409);
+      this.set("latestAlert", { text: "Test alert from your room camera. Notifications are working." });
+      const status = await this.push(endpoint);
+      if (status < 200 || status > 299) return json({ error: `The notification service refused it (${status || "no reply"}). Turn notifications off and on.` }, 502);
+    } else return json({ error: "Not found" }, 404);
+    return json({ ok: true });
+  }
+
+  async push(endpoint) {
+    const status = await sendPush(endpoint, this.pushKeys);
+    if (status === 404 || status === 410) this.sql.exec("DELETE FROM phones WHERE endpoint = ?", endpoint);   // that phone is gone
+    return status;
+  }
+
+  // Every alert goes to each phone that asked, and to Telegram. Neither waits for the other.
+  async notify(text, { jpeg, clip, telegram = true } = {}) {
+    this.set("latestAlert", { text, image: clip ? `/api/clips/${clip}/thumb` : undefined });
+    const phones = this.sql.exec("SELECT endpoint FROM phones").toArray();
+    await Promise.allSettled([...phones.map((p) => this.push(p.endpoint)), telegram && this.telegram(text, jpeg)]);
   }
 
   // ---------- state ----------
@@ -208,6 +244,10 @@ export class Room extends DurableObject {
       return error ? json({ error }, 502) : json({ ok: true });
     }
 
+    if (path === "/api/push/key" && method === "GET") return json({ key: this.pushKeys.publicKey });
+    if (path === "/api/push/latest" && method === "GET") return json(this.get("latestAlert", {}));
+    if (path.startsWith("/api/push/") && method === "POST") return this.phone(path.slice(10), body.endpoint);
+
     if (path === "/api/clips") {
       return json(this.sql.exec(
         "SELECT id, started, duration, frames, bytes, kind, starred, deleted FROM clips WHERE frames > 0 ORDER BY started DESC LIMIT 2000").toArray());
@@ -289,7 +329,7 @@ export class Room extends DurableObject {
       this.tellViewers();
       if (this.get("offlineTold", false)) {
         this.set("offlineTold", false);
-        this.ctx.waitUntil(this.telegram("Your room camera is back online."));
+        this.ctx.waitUntil(this.notify("Your room camera is back online."));
       }
     } else {
       server.send(JSON.stringify(this.state()));
@@ -401,7 +441,7 @@ export class Room extends DurableObject {
       clip.thumb = true;
       this.sql.exec("UPDATE clips SET thumb = ? WHERE id = ?", jpeg.slice().buffer, clip.id);
     }
-    if (flags & ALERT) this.ctx.waitUntil(this.motionAlert(jpeg.slice()));
+    if (flags & ALERT) this.ctx.waitUntil(this.motionAlert(jpeg.slice(), clip.id));
     if (clip.size >= CHUNK_BYTES || at - clip.flushedAt >= CHUNK_MS) this.flush();
   }
 
@@ -470,17 +510,18 @@ export class Room extends DurableObject {
     const seen = this.lastSeen();
     if (!online && seen && s.offlineAlert && isArmed(s) && Date.now() - seen > 3 * MINUTE && !this.get("offlineTold", false)) {
       this.set("offlineTold", true);
-      await this.telegram("Your room camera went offline while it was guarding. Check its power and Wi-Fi.");
+      await this.notify("Your room camera went offline while it was guarding. Check its power and Wi-Fi.");
     }
     await this.scheduleAlarm();
   }
 
-  async motionAlert(jpeg) {
+  // The "alerts" setting is the Telegram photo. Phones have their own switch in the app.
+  async motionAlert(jpeg, clip) {
     const s = this.settings;
-    if (!s.alerts || Date.now() - this.get("lastAlert", 0) < s.cooldown * MINUTE) return;
+    if (Date.now() - this.get("lastAlert", 0) < s.cooldown * MINUTE) return;
     this.set("lastAlert", Date.now());
     const time = new Intl.DateTimeFormat("en-GB", { timeZone: s.tz, hour: "numeric", minute: "2-digit", hour12: true }).format(new Date());
-    await this.telegram(`Something moved in ${s.name} at ${time}.`, jpeg);
+    await this.notify(`Something moved in ${s.name} at ${time}.`, { jpeg, clip, telegram: s.alerts });
   }
 
   chatId() { return this.get("telegramChat", null) || this.env.TELEGRAM_CHAT_ID; }

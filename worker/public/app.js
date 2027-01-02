@@ -3,6 +3,7 @@ import { Live } from "./live.js";
 import { Player } from "./player.js";
 import { buildAbout, buildGuide } from "./pages.js";
 import { download, loadFrames, makeVideo } from "./video.js";
+import * as push from "./push.js";
 
 const DAY = 86400000, TRASH_DAYS = 7;
 let waitingSince = Date.now(), state = null, clips = [], day = dayStart(Date.now()), installEvent = null, wakeLock = null;
@@ -53,6 +54,7 @@ async function start() {
   route();
   render();
   loadClips();
+  push.refresh().catch(() => {});
   // Schedules run on the phone's time zone, so tell the server which one that is.
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (tz && state.settings.tz === "UTC" && tz !== "UTC") change({ tz });
@@ -443,12 +445,13 @@ function buildSettings() {
       row("Sensitivity", "Lower it if you get false alerts", slider("sensitivity", 1, 5)),
       h("div", { class: "row" }, h("span", {}, "Areas to ignore", h("small", {}, "A fan, a curtain, a screen")), h("button", { class: "plain", onclick: editZones }, "Edit"))),
     group("Alerts",
+      phoneRow(),
       row("Photo on Telegram", state.telegram ? "When something moves" : state.telegramBot ? "Connect your chat below first" : "Add a bot token first", toggle("alerts")),
       row("Wait between alerts", null, choose("cooldown", [[0, "No wait"], [1, "1 min"], [2, "2 min"], [5, "5 min"], [15, "15 min"], [60, "1 hour"]], Number)),
       row("Camera offline", "Tell me if it stops while guarding", toggle("offlineAlert")),
       h("div", { class: "buttons" },
         state.telegramBot ? h("button", { class: state.telegram ? "plain" : "primary", onclick: connectTelegram }, state.telegram ? "Change chat" : "Connect Telegram") : null,
-        h("button", { class: "plain", disabled: !state.telegram, onclick: attempt(async () => { await api("/api/alert-test", "POST", {}); toast("Test alert sent"); }) }, "Send test alert"))),
+        h("button", { class: "plain", disabled: !state.telegram, onclick: attempt(async () => { await api("/api/alert-test", "POST", {}); toast("Test alert sent"); }) }, "Test Telegram"))),
     group("Picture",
       row("Quality", "Lighter is smoother on slow Wi-Fi", choose("quality", [["light", "Light"], ["standard", "Standard"], ["sharp", "Sharp"]])),
       row("Brightness", null, slider("brightness", -2, 2)),
@@ -466,9 +469,27 @@ function buildSettings() {
         : h("p", { class: "quiet" }, "To install it, open your browser's menu and choose Add to Home screen."),
       h("div", { class: "buttons" },
         installEvent ? h("button", { class: "primary", onclick: install }, "Install app") : null,
-        h("button", { class: "plain", onclick: attempt(async () => { await api("/api/logout", "POST", {}); showLogin(); }) }, "Log out"))));
+        h("button", { class: "plain", onclick: attempt(async () => { await push.turnOff().catch(() => {}); await api("/api/logout", "POST", {}); showLogin(); }) }, "Log out"))));
   renderHealth();
   renderTheme();
+}
+
+function phoneRow() {
+  if (!push.supported()) return h("p", { class: "quiet" }, "This browser can't show notifications. On iPhone, add the app to your Home Screen first.");
+  const box = h("input", { type: "checkbox", class: "switch", role: "switch", disabled: true });
+  const test = h("button", { class: "plain", disabled: true, onclick: attempt(async () => { await push.test(); toast("Test notification sent"); }) }, "Test notification");
+  const show = (on) => { box.checked = on; box.disabled = false; test.disabled = !on; };
+  push.current().then((sub) => show(!!sub && Notification.permission === "granted")).catch(() => show(false));
+  box.addEventListener("change", async () => {
+    const on = box.checked;
+    box.disabled = true;
+    try {
+      await (on ? push.turnOn() : push.turnOff());
+      show(on);
+      toast(on ? "Notifications on for this phone" : "Notifications off");
+    } catch (e) { show(!on); toast(e.message); }
+  });
+  return h("div", {}, row("Notifications on this phone", "No Telegram or VPN needed", box), h("div", { class: "buttons" }, test));
 }
 
 function passwordForm() {
@@ -483,6 +504,7 @@ function passwordForm() {
     button.disabled = true;
     try {
       await api("/api/password", "POST", { current: $("old-pass").value, next: $("new-pass").value });
+      push.refresh().catch(() => {});
       form.reset();
       toast("Password changed. Other devices are logged out.");
     } catch (err) { error.textContent = err.message; }

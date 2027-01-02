@@ -1,6 +1,6 @@
 // Keeps the app itself available offline. Video and API calls always go to the network.
-const CACHE = "room-v1.6.0";
-const SHELL = ["/", "/style.css", "/app.js", "/player.js", "/live.js", "/ui.js", "/pages.js", "/theme.js", "/video.js", "/fonts/schibsted-grotesk.woff2",
+const CACHE = "room-v1.7.0";
+const SHELL = ["/", "/style.css", "/app.js", "/player.js", "/live.js", "/ui.js", "/pages.js", "/theme.js", "/video.js", "/push.js", "/fonts/schibsted-grotesk.woff2",
   "/vendor/mp4-muxer.mjs", "/manifest.webmanifest", "/icons/192.png"];
 
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
@@ -13,4 +13,21 @@ self.addEventListener("fetch", (e) => {
     if (res.ok) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then((c) => c.put(e.request, copy))); }
     return res;
   }).catch(async () => (await caches.match(e.request)) || (e.request.mode === "navigate" ? caches.match("/") : Response.error())));
+});
+
+// A push carries nothing. Ask our own server what happened, and always show something.
+self.addEventListener("push", (e) => e.waitUntil((async () => {
+  let alert = {};
+  try {
+    const res = await fetch("/api/push/latest");
+    if (res.ok) alert = await res.json();
+  } catch {}
+  await self.registration.showNotification("Room camera", {
+    body: alert.text || "Your camera sent an alert. Open the app to see it.",
+    image: alert.image, icon: "/icons/192.png", tag: "room", renotify: true,
+  });
+})()));
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: "window" }).then(([open]) => (open ? open.focus() : self.clients.openWindow("/#recordings"))));
 });

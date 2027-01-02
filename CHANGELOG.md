@@ -2,6 +2,10 @@
 
 Every update to the project is listed here, newest first.
 
+## 1.7.0 (2 January 2027)
+
+- Alerts can arrive as notifications from the app, without Telegram or a VPN. Turn them on under Settings > Alerts on each phone.
+
 ## 1.6.0 (2 January 2027)
 
 - Deleted recordings go to Trash. Restore them from there, or they're deleted for good after 7 days. If storage fills up, the trash is emptied first.
