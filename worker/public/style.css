@@ -313,6 +313,80 @@ pre code { background: none; padding: 0; }
 }
 @media (orientation: landscape) and (max-height: 520px) { .player .screen { max-height: 46dvh; } }
 
+/* ==================== looks ====================
+   Glass is the default above. The others swap the colours, then the few shapes that make each one itself. */
+.looks { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; margin: .3rem 0 .8rem; }
+.looks button { display: grid; justify-items: center; gap: .4rem; padding: .5rem .2rem; border-radius: 14px; font-size: .82rem; font-weight: 600; }
+.looks button[aria-checked="true"] { background: var(--well); box-shadow: inset 0 0 0 2px var(--lamp); }
+.swatch { width: 100%; max-width: 3.6rem; aspect-ratio: 1; border: 1px solid var(--line); }
+.looks [data-look="glass"] .swatch { border-radius: 14px; background: linear-gradient(135deg, #f4cf94, #8fc3d6 55%, #b9c9ec); }
+.looks [data-look="oneui"] .swatch { border-radius: 38%; background: radial-gradient(circle at 50% 68%, #0381fe 0 26%, #f1f1f3 28%); }
+.looks [data-look="material"] .swatch { border-radius: 10px; background: conic-gradient(#6750a4 0 50%, #eaddff 0 75%, #7d5260 0); }
+.looks [data-look="nothing"] .swatch { border-radius: 50%; background: radial-gradient(circle, #d71921 0 14%, transparent 16%), radial-gradient(circle, #fff 35%, transparent 40%) 0 0 / 6px 6px, #0b0b0b; }
+:root[data-look] .looks button { border-radius: 14px; }
+
+:root[data-look="oneui"] {
+  --wall: #f1f1f3; --glass: #fff; --glass-strong: #fcfcfd; --solid: #fff; --edge: transparent; --rim: transparent; --shade: none;
+  --well: #e8e8ec; --ink: #101012; --soft: #5b5b63; --line: #dcdce1; --lamp: #0068d6; --mark: #0381fe; --press: #0068d6; --on-press: #fff;
+}
+:root[data-look="oneui"][data-theme="dark"] {
+  --wall: #0f0f11; --glass: #1d1d20; --glass-strong: #222226; --solid: #1d1d20; --well: #303035; --ink: #f6f6f8; --soft: #ababb3; --line: #38383e;
+  --lamp: #4da3ff; --mark: #4da3ff; --press: #4da3ff; --on-press: #04101f;
+}
+:root[data-look="material"] {
+  --wall: #fef7ff; --glass: #f3edf7; --glass-strong: #ece6f0; --solid: #f3edf7; --edge: transparent; --rim: transparent;
+  --shade: 0 1px 2px rgb(0 0 0 / .18), 0 1px 3px 1px rgb(0 0 0 / .08);
+  --well: #e8def8; --ink: #1d1b20; --soft: #49454f; --line: #cac4d0; --lamp: #6750a4; --mark: #6750a4; --press: #6750a4; --on-press: #fff;
+}
+:root[data-look="material"][data-theme="dark"] {
+  --wall: #141218; --glass: #211f26; --glass-strong: #2b2930; --solid: #211f26; --well: #4a4458; --ink: #e6e0e9; --soft: #cac4d0; --line: #49454f;
+  --lamp: #d0bcff; --mark: #d0bcff; --press: #d0bcff; --on-press: #381e72;
+}
+:root[data-look="nothing"] {
+  --wall: #eeeeec; --glass: #fff; --glass-strong: #fff; --solid: #fff; --edge: transparent; --rim: #cfcfcc; --shade: none;
+  --well: #e4e4e1; --ink: #0b0b0b; --soft: #55555a; --line: #cfcfcc; --lamp: #c4141c; --mark: #d71921; --press: #0b0b0b; --on-press: #fff;
+}
+:root[data-look="nothing"][data-theme="dark"] {
+  --wall: #0b0b0b; --glass: #161616; --glass-strong: #161616; --solid: #161616; --rim: #2e2e2e; --well: #242424; --ink: #f5f5f3; --soft: #a4a4a4; --line: #333;
+  --lamp: #ff4b52; --mark: #ff3b42; --press: #f5f5f3; --on-press: #0b0b0b;
+}
+/* Flat looks: no room colours, blur, grain or light sweep. */
+:root:not([data-look="glass"]) .glow { display: none; }
+:root:not([data-look="glass"]) :is(.glass, .clips li, .sheet, .tabs) { background-image: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root:not([data-look="glass"]) :is(.guard, .today, .timeline)::after { content: none; }
+
+:root[data-look="oneui"] body { font-family: "SamsungOne", "One UI Sans", Roboto, system-ui, sans-serif; }
+:root[data-look="oneui"] :is(.glass, .clips li, .clips .open, .sheet, .stage, .tabs) { border-radius: 28px; }
+:root[data-look="oneui"] :is(.primary, .plain, .danger, .segment, .segment::before, .segment button) { border-radius: 999px; }
+
+:root[data-look="material"] body { font-family: Roboto, "Google Sans", system-ui, sans-serif; }
+:root[data-look="material"] :is(h1, h2, h3) { font-weight: 500; letter-spacing: 0; }
+:root[data-look="material"] :is(.glass, .clips li, .clips .open, .stage) { border-radius: 12px; }
+:root[data-look="material"] .sheet { border-radius: 28px; }
+:root[data-look="material"] :is(.primary, .plain, .danger, .segment, .segment::before, .segment button) { border-radius: 999px; }
+:root[data-look="material"] .tabs a[aria-current] { background: none; }
+:root[data-look="material"] .tabs a svg { box-sizing: content-box; padding: 3px 18px; border-radius: 999px; }
+:root[data-look="material"] .tabs a[aria-current] svg { background: var(--well); }
+
+/* Nothing: black, white and one red, hairlines, and dot-matrix headlines. */
+:root[data-look="nothing"] .dock button { font-size: .72rem; white-space: nowrap; }
+:root[data-look="nothing"] body { font-family: ui-monospace, "Roboto Mono", Consolas, monospace; font-size: .94rem;
+  background-image: radial-gradient(var(--line) 1px, transparent 1.5px); background-size: 14px 14px; }
+:root[data-look="nothing"] :is(h1, h2, h3, .tabs a) { text-transform: uppercase; letter-spacing: .06em; }
+:root[data-look="nothing"] :is(.glass, .clips li, .clips .open, .sheet, .stage, .tabs) { border-radius: 18px; }
+:root[data-look="nothing"] :is(.primary, .plain, .danger, .segment, .segment::before, .segment button) { border-radius: 999px; }
+:root[data-look="nothing"] :is(.page .guard h2, .lead b, .reading > header h2) {
+  background: radial-gradient(circle, var(--ink) 52%, transparent 58%) 0 0 / .085em .085em;
+  -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 900; }
+:root[data-look="nothing"] .page h2::before { content: ""; display: inline-block; width: .4rem; height: .4rem; margin-right: .45rem; border-radius: 50%; background: var(--mark); vertical-align: middle; }
+:root[data-look="nothing"] .page .guard h2::before { content: none; }
+@media (forced-colors: active) { :root[data-look="nothing"] :is(.page .guard h2, .lead b, .reading > header h2) { background: none; color: CanvasText; } }
+@media (min-width: 900px) { :root[data-look] .tabs { border-radius: 0; } }
+
+/* Coming back to Settings: the option you opened says so. */
+@keyframes bounce { 20% { transform: translateY(-9px); } 40% { transform: translateY(0); } 60% { transform: translateY(-5px); } 80% { transform: translateY(0); } }
+.links a.visited { animation: bounce .9s .15s ease-out; color: var(--lamp); }
+
 /* ==================== motion ==================== */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }
 .theme-spread::view-transition-old(root), .theme-spread::view-transition-new(root) { animation: none; mix-blend-mode: normal; }

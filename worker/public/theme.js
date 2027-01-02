@@ -4,16 +4,22 @@
   const root = document.documentElement;
   const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
   const write = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
-  const COLORS = { light: "#d5e2e8", dark: "#17181b" };
+  // Each look has its own light and dark. These colour the phone's status bar.
+  const COLORS = {
+    glass: { light: "#d5e2e8", dark: "#17181b" }, oneui: { light: "#f1f1f3", dark: "#0f0f11" },
+    material: { light: "#fef7ff", dark: "#141218" }, nothing: { light: "#eeeeec", dark: "#0b0b0b" },
+  };
   let choice = ["light", "dark", "auto"].includes(read("theme")) ? read("theme") : "auto";
   let guarding = read("guarding") === "1";
+  let look = Object.hasOwn(COLORS, read("look")) ? read("look") : "glass";
 
   const resolved = () => (choice === "auto" ? (guarding ? "dark" : "light") : choice);
   function apply() {
     root.dataset.theme = resolved();
+    root.dataset.look = look;
     root.dataset.guard = guarding ? "on" : "off";
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = COLORS[resolved()];
+    if (meta) meta.content = COLORS[look][resolved()];
   }
 
   // The new theme spreads out from the button that was pressed.
@@ -39,6 +45,14 @@
       choice = next;
       write("theme", next);
       resolved() === before ? apply() : spread(apply, from);
+      dispatchEvent(new Event("theme"));
+    },
+    get look() { return look; },
+    wear(next, from) {
+      if (next === look || !Object.hasOwn(COLORS, next)) return;
+      look = next;
+      write("look", next);
+      spread(apply, from);
       dispatchEvent(new Event("theme"));
     },
     toggle(from) { this.set(resolved() === "dark" ? "light" : "dark", from); },

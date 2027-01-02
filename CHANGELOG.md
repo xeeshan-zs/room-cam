@@ -2,6 +2,11 @@
 
 Every update to the project is listed here, newest first.
 
+## 1.9.0 (2 January 2027)
+
+- Four looks under Settings > Theme: Glass, One UI, Material and Nothing. Each has light, dark and auto.
+- Settings keeps your place when you return from Guide or About, and the option you opened bounces.
+
 ## 1.8.0 (2 January 2027)
 
 - Live shows the guarding state and today's recording count in large type.

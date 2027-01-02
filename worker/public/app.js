@@ -30,7 +30,12 @@ function renderTheme() {
   $("theme").title = dark ? "Light theme" : "Dark theme";
   const pick = document.querySelector("#theme-pick");
   if (pick) choosePart(pick, ["light", "dark", "auto"].indexOf(theme.choice));
+  for (const b of document.querySelectorAll("#look-pick button")) b.setAttribute("aria-checked", String(b.dataset.look === theme.look));
 }
+$("settings").addEventListener("click", (e) => {
+  const link = e.target.closest(".links a");
+  if (link) visited = link.hash;
+});
 $("theme").addEventListener("click", () => theme.toggle($("theme")));
 addEventListener("theme", renderTheme);
 
@@ -79,8 +84,20 @@ $("login-form").addEventListener("submit", async (e) => {
 // ==================== pages ====================
 
 const PAGES = ["live", "recordings", "guide", "about", "settings"];
+let page = "", settingsAt = 0, visited = "";
+history.scrollRestoration = "manual";
+// Puts Settings back where it was left, and bounces the option that was opened from it.
+function returnToSettings() {
+  scrollTo(0, settingsAt);
+  const link = visited && $("settings").querySelector(`.links a[href="${visited}"]`);
+  visited = "";
+  if (!link) return;
+  link.classList.add("visited");
+  link.addEventListener("animationend", () => link.classList.remove("visited"), { once: true });
+}
 function route() {
-  const page = PAGES.find((p) => `#${p}` === location.hash) || "live";
+  if (page === "settings") settingsAt = scrollY;
+  page = PAGES.find((p) => `#${p}` === location.hash) || "live";
   for (const p of PAGES) $(p).hidden = p !== page;
   if (page === "guide") buildGuide();
   if (page === "about") buildAbout();
@@ -90,7 +107,7 @@ function route() {
   live.show(page === "live");
   if (page === "settings") buildSettings();
   if (page === "recordings") renderRecordings(); else stopSelecting();
-  scrollTo(0, 0);
+  if (page === "settings") returnToSettings(); else scrollTo(0, 0);
 }
 addEventListener("hashchange", () => {
   if ($("app").hidden) return;
@@ -465,8 +482,11 @@ function buildSettings() {
   if (!state) return;
   const look = h("div", { class: "segment", id: "theme-pick", role: "radiogroup", "aria-label": "Theme" },
     ...[["light", "Light"], ["dark", "Dark"], ["auto", "Auto"]].map(([v, t]) => h("button", { role: "radio", onclick: (e) => theme.set(v, e.currentTarget) }, t)));
+  const looks = h("div", { class: "looks", id: "look-pick", role: "radiogroup", "aria-label": "Look" },
+    ...[["glass", "Glass"], ["oneui", "One UI"], ["material", "Material"], ["nothing", "Nothing"]].map(([v, t]) =>
+      h("button", { role: "radio", "data-look": v, onclick: (e) => theme.wear(v, e.currentTarget) }, h("span", { class: "swatch", "aria-hidden": "true" }), t)));
   $("settings").replaceChildren(
-    group("Theme", look, h("p", { class: "quiet", style: "margin-top:.7rem" }, "Auto is light, and turns dark while the camera is guarding.")),
+    group("Theme", looks, look, h("p", { class: "quiet", style: "margin-top:.7rem" }, "Auto is light, and turns dark while the camera is guarding.")),
     group("Schedule",
       row("Start guarding", "Used when guarding is set to Schedule", time("start")),
       row("Stop guarding", null, time("end"))),
