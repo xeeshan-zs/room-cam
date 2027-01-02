@@ -1,4 +1,5 @@
-// Copy this file to secrets.h and fill it in. secrets.h is in .gitignore: never commit it.
+// The camera only takes CLOUD_HOST from this file (Wi-Fi and token are entered on its setup page).
+// Keep it: "npm run setup" reads the others. Copy this file to secrets.h if you have none. secrets.h is in .gitignore: never commit it.
 // "npm run setup" writes CLOUD_HOST and CAMERA_TOKEN for you.
 #pragma once
 

@@ -289,7 +289,17 @@ try {
     // Their own camera: separate recordings, and closed to everyone else, admin included.
     const added = await (await post("/api/cameras", { name: "Shop", tz: "Asia/Karachi" })).json();
     const q = `?cam=${added.id}`;
-    const board = await fakeCamera(BASE, added.token);
+    assert.equal(added.token, undefined);
+    const pairFor = async (id) => (await (await post(`/api/cameras/${id}/pair`, {})).json()).code;
+    // A board sends no cookie and no origin.
+    const swap = (code) => fetch(`${BASE}/api/pair`, { method: "POST", body: JSON.stringify({ code }) });
+    const old = await pairFor(added.id), code = await pairFor(added.id);
+    assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    assert.equal((await swap(old)).status, 410, "only the newest code works");
+    const theirToken = (await (await swap(code.toLowerCase())).json()).token;
+    assert.equal((await swap(code)).status, 410, "a code works once");
+    assert.equal((await post("/api/cameras/1/pair", {})).status, 404, "not their camera");
+    const board = await fakeCamera(BASE, theirToken);
     await assert.rejects(fakeCamera(BASE, `${added.id}.wrong`), /401/);
     assert.equal((await (await call(`/api/state${q}`)).json()).settings.name, "Shop");
     assert.equal((await post(`/api/record${q}`, { on: true })).status, 200);
@@ -324,11 +334,12 @@ try {
     cookie = friendCookie;
     assert.equal((await call(`/api/cameras/${added.id}`, "DELETE")).status, 200);
     await until(() => board.readyState >= WebSocket.CLOSING, "removed camera disconnected");
-    await assert.rejects(fakeCamera(BASE, added.token), /401/);
+    await assert.rejects(fakeCamera(BASE, theirToken), /401/);
     assert.equal((await call(`/api/clips${q}`)).status, 403);
     const again = await (await post("/api/cameras", { name: "Gate", tz: "UTC" })).json();
     assert.notEqual(again.id, added.id);
-    const gate = await fakeCamera(BASE, again.token);
+    const gate = await fakeCamera(BASE, (await (await swap(await pairFor(again.id))).json()).token);
+    const leftover = await pairFor(again.id);
 
     const theirs = cookie;
     await post("/api/logout-all", {});
@@ -352,9 +363,12 @@ try {
     cookie = signedIn;
     assert.equal((await call("/api/me")).status, 401, "a removed account is logged out");
     await until(() => gate.readyState >= WebSocket.CLOSING, "their camera goes with them");
-    await assert.rejects(fakeCamera(BASE, again.token), /401/);
+    assert.equal((await fetch(`${BASE}/api/pair`, { method: "POST", body: JSON.stringify({ code: leftover }) })).status, 410, "codes go with the camera");
     cookie = mine;
     assert.equal((await (await call("/api/state")).json()).storage.cap, 4.5e9);
+    const mineCode = (await (await call("/api/cameras/1/pair", "POST", {})).json()).code;
+    const first = await (await fetch(`${BASE}/api/pair`, { method: "POST", body: JSON.stringify({ code: mineCode }) })).json();
+    assert.equal(first.token, TOKEN, "admin can set up the first camera again");
     assert.notEqual(theirs, mine);
   });
 

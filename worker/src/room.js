@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { Auth, cameraToken, cookie, hex } from "./auth.js";
-import { Accounts } from "./accounts.js";
+import { Accounts, address } from "./accounts.js";
 import { isArmed, msToNextSwitch } from "./schedule.js";
 import { isPushAddress, newKeys, sendPush } from "./push.js";
 
@@ -14,6 +14,8 @@ const TRASH_DAYS = 7;
 const MAX_PHONES = 10;                                  // for each account
 const EXTRA_CAP = 0.3e9;                                // each added camera's share of the storage
 const MAX_CAMERAS = 8, MAX_EACH = 4;                    // on the whole server, and per account
+const PAIR_MINUTES = 60;
+const PAIR_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";   // nothing that looks like something else
 const ONLINE_MS = 75000;            // the camera pings every 20 s
 const MAX_UNREAD = 3;               // frames a slow viewer may have in flight
 
@@ -78,6 +80,7 @@ export class Room extends DurableObject {
       if (!this.isHub) return;
       this.accounts = new Accounts(this);
       this.sql.exec("CREATE TABLE IF NOT EXISTS cameras (id INTEGER PRIMARY KEY, owner INTEGER NOT NULL)");
+      this.sql.exec("CREATE TABLE IF NOT EXISTS pairs (hash TEXT PRIMARY KEY, camera INTEGER NOT NULL UNIQUE, expires INTEGER NOT NULL)");
       if (!this.sql.exec("SELECT name FROM pragma_table_info('phones')").toArray().some((c) => c.name === "owner")) {
         this.sql.exec("ALTER TABLE phones ADD COLUMN owner INTEGER NOT NULL DEFAULT 0");
       }
@@ -144,18 +147,36 @@ export class Room extends DurableObject {
       await this.other(id).setup({ id, owner: me.id }, name, body.tz);
       this.sql.exec("INSERT INTO cameras (id, owner) VALUES (?, ?)", id, me.id);
       this.set("extras", extras + 1);
-      return json({ id, token: await cameraToken(this.env, id) });
+      return json({ id });
     }
-    const match = /^\/api\/cameras\/(\d+)(\/code)?$/.exec(path), id = Number(match?.[1]);
-    if (!match || id === 1 || !this.owned(me.id).includes(id)) return json({ error: "That camera isn't yours to change." }, 404);
-    if (method === "GET" && match[2]) return json({ id, token: await cameraToken(this.env, id) });
-    if (method === "DELETE" && !match[2]) {
+    const match = /^\/api\/cameras\/(\d+)(\/pair)?$/.exec(path), id = Number(match?.[1]);
+    if (!match || !this.owned(me.id).includes(id)) return json({ error: "That camera isn't yours to change." }, 404);
+    if (method === "POST" && match[2]) return this.pairCode(id);
+    if (method === "DELETE" && !match[2] && id !== 1) {
       await this.removeCamera(id);
       return json({ ok: true });
     }
     return json({ error: "Not found" }, 404);
   }
+  // A short code that a new board swaps, once, for its camera's token.
+  async pairCode(camera) {
+    const code = [...crypto.getRandomValues(new Uint8Array(8))].map((n) => PAIR_LETTERS[n % PAIR_LETTERS.length]).join("");
+    const hash = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
+    this.sql.exec("DELETE FROM pairs WHERE expires < ?", Date.now());
+    this.sql.exec("INSERT OR REPLACE INTO pairs (hash, camera, expires) VALUES (?, ?, ?)", hash, camera, Date.now() + PAIR_MINUTES * MINUTE);
+    return json({ code: `${code.slice(0, 4)}-${code.slice(4)}`, minutes: PAIR_MINUTES });
+  }
+  async pair(request, body) {
+    const refused = this.accounts.limit(`pair:${address(request)}`, 10);
+    if (refused) return refused;
+    const code = String(body.code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+    const hash = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
+    const found = this.sql.exec("DELETE FROM pairs WHERE hash = ? AND expires > ? RETURNING camera", hash, Date.now()).toArray()[0];
+    if (!found) return json({ error: "That code is wrong or has expired." }, 410);
+    return json({ token: found.camera === 1 ? this.env.CAMERA_TOKEN : await cameraToken(this.env, found.camera) });
+  }
   async removeCamera(id) {
+    this.sql.exec("DELETE FROM pairs WHERE camera = ?", id);
     this.sql.exec("DELETE FROM cameras WHERE id = ?", id);
     this.set("extras", Math.max(0, this.get("extras", 0) - 1));
     await this.other(id).wipe();
@@ -268,6 +289,7 @@ export class Room extends DurableObject {
   async hubRequest(request, path, method, body) {
     const accounts = this.accounts;
     if (path === "/api/login" && method === "POST") return accounts.login(request, body);
+    if (path === "/api/pair" && method === "POST") return this.pair(request, body);   // from a board: no login
     if (["/api/link", "/api/join", "/api/forgot"].includes(path) && method === "POST") return accounts.public(request, path, body);
     const me = await accounts.who(request);
     if (!me) return json({ error: "Log in first" }, 401);

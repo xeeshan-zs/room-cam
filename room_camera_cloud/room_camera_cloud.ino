@@ -10,7 +10,12 @@
 #include "esp_camera.h"
 #include "esp_wifi.h"
 #include "jpeg_decoder.h"
-#include "secrets.h"
+#if __has_include("secrets.h")
+#include "secrets.h"          // only CLOUD_HOST is used, as the setup page's starting value
+#endif
+#ifndef CLOUD_HOST
+#define CLOUD_HOST ""
+#endif
 
 // ---------- timing ----------
 const uint32_t FRAME_GAP_MS    = 180;      // about 5 frames a second
@@ -24,6 +29,7 @@ const uint32_t OFFLINE_RESTART = 600000;
 // Kept off while running. The red PWR light is wired to the board's power, so no code can
 // turn it off: cover it with a bit of black tape.
 const int RGB_LED_PIN = 48;
+#include "setup_portal.h"
 
 // ---------- motion picture: each frame shrunk to 80x60 ----------
 const int MW = 80, MH = 60, CELLS_X = 16, CELLS_Y = 12;
@@ -60,7 +66,7 @@ int captureFails = 0;
 // ---------- picture size follows the Wi-Fi ----------
 // 0 is the sharpest. A slow link gets smaller pictures instead of a frozen one.
 struct Level { framesize_t size; int extraQuality; };
-const Level LEVELS[] = { { FRAMESIZE_VGA, 0 }, { FRAMESIZE_VGA, 10 }, { FRAMESIZE_QVGA, 0 }, { FRAMESIZE_QVGA, 12 } };
+const Level LEVELS[] = { { FRAMESIZE_VGA, 0 }, { FRAMESIZE_VGA, 6 }, { FRAMESIZE_QVGA, 0 }, { FRAMESIZE_QVGA, 6 } };
 const int LAST_LEVEL = 3, START_LEVEL = 2;
 int level = START_LEVEL, levelFrames = 0;
 float levelMs = 0;
@@ -138,11 +144,11 @@ void applyLevel() {
 void adapt(uint32_t ms) {
   levelMs += ms;
   levelFrames++;
-  bool verySlow = ms > 1500;
+  bool verySlow = ms > 2500;
   if (level < LAST_LEVEL && (verySlow || (levelFrames >= 5 && levelMs / levelFrames > 350))) {
     level = verySlow ? LAST_LEVEL : level + 1;
-    noUpgradeUntil = millis() + 60000;     // don't bounce between two sizes
-  } else if (level > 0 && levelFrames >= 25 && levelMs / levelFrames < 130 && (int32_t)(millis() - noUpgradeUntil) >= 0) {
+    noUpgradeUntil = millis() + 30000;     // don't bounce between two sizes
+  } else if (level > 0 && levelFrames >= 25 && levelMs / levelFrames < 200 && (int32_t)(millis() - noUpgradeUntil) >= 0) {
     level--;
   } else {
     if (levelFrames >= 25) levelFrames = levelMs = 0;
@@ -368,19 +374,19 @@ void explainFailure() {
   Serial.printf(", internet %d ms", reach(IPAddress(1, 1, 1, 1), 443));
   IPAddress ip;
   uint32_t t = millis();
-  bool found = WiFi.hostByName(CLOUD_HOST, ip) == 1;
+  bool found = WiFi.hostByName(cloudHost.c_str(), ip) == 1;
   Serial.printf(", name lookup %s in %lu ms", found ? ip.toString().c_str() : "failed", (unsigned long)(millis() - t));
   if (found) Serial.printf(", server %d ms", reach(ip, 443));
   Serial.println();
 }
 
 void connectCloud() {
-  Serial.printf("Connecting to %s\n", CLOUD_HOST);
+  Serial.printf("Connecting to %s\n", cloudHost.c_str());
   net.useBuiltinCACertBundle();            // checks that this really is your server
   net.setHandshakeTimeout(15);
   tuneWifi();
   net.setTimeout(8000);                    // give up on a stalled link quickly and reconnect
-  if (!net.connect(CLOUD_HOST, 443)) {
+  if (!net.connect(cloudHost.c_str(), 443)) {
     explainFailure();
     return dropLink("couldn't connect");
   }
@@ -402,13 +408,13 @@ void connectCloud() {
 
   net.printf("GET /ws/camera HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
              "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\nAuthorization: Bearer %s\r\n\r\n",
-             CLOUD_HOST, key, CAMERA_TOKEN);
+             cloudHost.c_str(), key, cameraToken.c_str());
 
   String status = net.readStringUntil('\n');
   if (status.indexOf(" 101") < 0) {
     status.trim();
     Serial.printf("Server said: %s\n", status.c_str());
-    return dropLink(status.indexOf(" 401") > 0 ? "wrong CAMERA_TOKEN in secrets.h" : "not accepted");
+    return dropLink(status.indexOf(" 401") > 0 ? "this camera was removed: hold BOOT for 5 seconds to set it up again" : "not accepted");
   }
   while (true) {                           // skip the remaining headers
     String line = net.readStringUntil('\n');
@@ -439,6 +445,7 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   rgbLedWrite(RGB_LED_PIN, 0, 0, 0);
+  setupBoard();                             // opens the setup Wi-Fi first if the board needs it
   if (!psramFound()) {
     Serial.println("PSRAM not found. Set Tools > PSRAM to OPI PSRAM and upload again.");
     while (true) delay(1000);
@@ -458,13 +465,14 @@ void setup() {
   }
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
   WiFi.setSleep(false);
   esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);   // the narrow channel copes better with neighbours
   lastOnline = millis();
 }
 
 void loop() {
+  checkSetupButton();
   uint32_t now = millis();
 
   if (!online) {

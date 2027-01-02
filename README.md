@@ -57,8 +57,13 @@ The camera connects out to the Worker, so it works behind any router. It sends v
    | PSRAM | OPI PSRAM |
    | Partition Scheme | 16M Flash (3MB APP/9.9MB FATFS) |
 
-3. Plug in the **TTL** USB-C port and upload. Serial Monitor at 115200 should say `Connected to the cloud`.
+3. Plug in the **TTL** USB-C port and upload.
 4. Open the address from step 1 on your phone, log in as `admin` with that password, and install the app.
+5. Open Serial Monitor at 115200. It shows a Wi-Fi name starting `RoomCam-` and its password.
+6. In the app, under **Settings > Cameras**, tap **Set up board** to get a code.
+7. Join the `RoomCam-` Wi-Fi on your phone (VPN off), open `192.168.4.1`, and enter your home Wi-Fi and the code. Serial Monitor should then say `Connected to the cloud`.
+
+To change a camera's Wi-Fi later, hold **BOOT** for 5 seconds while it runs.
 
 ## Free plan limits
 

@@ -147,16 +147,26 @@ setInterval(attempt(async () => {
   renderSwitcher();
 }), 30000);
 
-// The lines a new board needs in its secrets.h.
-function showCode({ token }) {
-  const box = $("confirm"), lines = `#define CLOUD_HOST   "${location.host}"\n#define CAMERA_TOKEN "${token}"`;
-  box.onclose = () => location.reload();
-  box.replaceChildren(h("h2", {}, "Code for the new board"),
-    h("p", { class: "quiet" }, "Make a copy of the camera sketch folder. In its secrets.h, set your Wi-Fi and replace these two lines. Then upload it. Keep the token private."),
-    h("pre", {}, h("code", {}, lines)),
-    h("div", { class: "buttons" },
-      h("button", { class: "primary", onclick: attempt(async () => { await navigator.clipboard.writeText(lines); toast("Copied"); }) }, "Copy"),
-      h("button", { class: "plain", onclick: () => box.close() }, "Done")));
+// Everything a person needs while their phone is on the board's hotspot, where there is no internet.
+async function setUpBoard(id) {
+  const { code, minutes } = await api(`/api/cameras/${id}/pair`, "POST", {});
+  const box = $("confirm"), status = h("p", { role: "status" }, "Waiting for the board.");
+  const timer = setInterval(async () => {
+    try {
+      if ((await api("/api/cameras")).find((c) => c.id === id)?.online) status.textContent = "The camera is online.";
+    } catch { /* no internet while on the hotspot */ }
+  }, 5000);
+  box.onclose = () => { clearInterval(timer); location.reload(); };
+  box.replaceChildren(h("h2", {}, "Set up the board"),
+    h("p", { class: "quiet" }, `This code works once, for ${minutes} minutes.`),
+    h("p", { class: "code" }, code),
+    h("ol", { class: "todo" },
+      h("li", {}, "Plug the board in. A used board: hold BOOT for 5 seconds."),
+      h("li", {}, "On your phone, turn VPN off and join the Wi-Fi called RoomCam. Its password is shown in Arduino's Serial Monitor."),
+      h("li", {}, "Open 192.168.4.1 if no page appears. Enter the home Wi-Fi, its password and this code."),
+      h("li", {}, "Go back to your usual Wi-Fi.")),
+    h("p", { class: "quiet" }, `Server: ${location.host}`), status,
+    h("div", { class: "buttons" }, h("button", { class: "plain", onclick: () => box.close() }, "Done")));
   box.showModal();
 }
 function camerasGroup() {
@@ -164,13 +174,13 @@ function camerasGroup() {
   const form = h("form", { class: "stack", onsubmit: attempt(async (e) => {
     e.preventDefault();
     const added = await api("/api/cameras", "POST", { name: name.value, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" });
-    showCode(added);
+    await setUpBoard(added.id);
   }) }, name, h("div", {}, h("button", { class: "primary" }, "Add camera")));
   return group("Cameras", ...cameras.map((c) => h("div", { class: "row account" },
     h("span", {}, c.name, h("small", {}, `${c.online ? "Online" : "Offline"}${c.id === cam ? ", showing now" : ""}`)),
     h("div", { class: "row-buttons" },
       c.id === cam ? null : h("button", { class: "plain", onclick: () => showCamera(c.id) }, "View"),
-      c.id === 1 ? null : h("button", { class: "plain", onclick: attempt(async () => showCode(await api(`/api/cameras/${c.id}/code`))) }, "Code"),
+      h("button", { class: "plain", onclick: attempt(() => setUpBoard(c.id)) }, "Set up board"),
       c.id === 1 ? null : h("button", { class: "plain", onclick: attempt(async () => {
         if (!(await ask("Remove this camera?", `${c.name} and all its recordings are deleted. This can't be undone.`, "Remove"))) return;
         await api(`/api/cameras/${c.id}`, "DELETE");

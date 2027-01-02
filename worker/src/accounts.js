@@ -12,7 +12,7 @@ const random = () => hex(crypto.getRandomValues(new Uint8Array(24)));
 const sha = async (text) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
 
 // One home gets a whole /64 of IPv6 addresses, so count it as one.
-function address(request) {
+export function address(request) {
   const ip = request.headers.get("CF-Connecting-IP") || "local";
   if (!ip.includes(":")) return ip;
   const [head, tail = ""] = ip.split("::"), a = head ? head.split(":") : [], b = tail ? tail.split(":") : [];

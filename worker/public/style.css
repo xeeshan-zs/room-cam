@@ -106,6 +106,9 @@ button.text { align-self: center; min-height: 44px; font-weight: 600; text-decor
 .switcher .chip { flex: none; max-width: 16rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .switcher .chip i { width: .5rem; height: .5rem; border-radius: 50%; background: var(--red); flex: none; }
 .switcher .chip.ok i { background: var(--green); }
+.code { font: 700 2rem ui-monospace, Consolas, monospace; letter-spacing: .08em; text-align: center; margin: .6rem 0; user-select: all; }
+.todo { padding-left: 1.2rem; display: grid; gap: .4rem; margin-bottom: .6rem; }
+#confirm { max-height: 90dvh; overflow-y: auto; }
 .row.account { flex-wrap: wrap; gap: .3rem; padding: .8rem 0; }
 .row.account > span:first-child { flex-basis: 100%; overflow-wrap: anywhere; }
 .row-buttons { display: flex; gap: .4rem; flex-wrap: wrap; }

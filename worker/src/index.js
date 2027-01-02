@@ -32,7 +32,8 @@ export default {
     } else {
       // Everything else comes from the app, so it must come from the app's own origin.
       const changesSomething = request.method !== "GET" || url.pathname.startsWith("/ws/");
-      if (changesSomething && request.headers.get("Origin") !== url.origin) return refuse("Wrong origin", 403);
+      // A board being paired has no origin or login, only its one-time code.
+      if (changesSomething && url.pathname !== "/api/pair" && request.headers.get("Origin") !== url.origin) return refuse("Wrong origin", 403);
       const asked = url.searchParams.get("cam");
       if (asked && asked !== "1" && CAMERA_PATH.test(url.pathname)) {
         id = Number(asked);

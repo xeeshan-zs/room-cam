@@ -2,6 +2,13 @@
 
 Every update to the project is listed here, newest first.
 
+## 2.2.0 (2 January 2027)
+
+- Set up a board from your phone: it opens its own Wi-Fi, where you enter the home Wi-Fi and a code from the app. The same camera code goes on every board.
+- Hold BOOT for 5 seconds to move a camera to another Wi-Fi.
+- Sharper video on slow Wi-Fi: lighter compression, and it steps back up sooner.
+- Needs one USB upload per board. A board that already works must be paired again after it; until then the old code keeps working.
+
 ## 2.1.0 (2 January 2027)
 
 - Several cameras per account, each with its own live view, recordings, settings and alerts. Switch between them at the top of the app.

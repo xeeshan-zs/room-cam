@@ -47,7 +47,8 @@ const TOPICS = [
     steps(["As admin, open ", b("Settings"), ", then ", b("Accounts"), "."], ["Type their email and tap ", b("Invite"), "."], "Send them the link. It works once, for 48 hours."),
     p("They see only their own cameras.")]],
   ["cameras", "live", "Add another camera", () => [
-    steps(["In Settings, under ", b("Cameras"), ", type a name and tap ", b("Add camera"), "."], "Copy the two lines shown into secrets.h in a copy of the sketch folder, with that place's Wi-Fi.", "Upload it to the new board."),
+    steps(["In Settings, under ", b("Cameras"), ", type a name and tap ", b("Add camera"), "."], "Upload the camera code to the board once, over USB.", "Follow the steps shown: join the RoomCam Wi-Fi and enter your Wi-Fi and the code."),
+    p("To move a camera to another Wi-Fi, hold BOOT for 5 seconds while it runs, and leave the code empty."),
     p("One account can have 4 cameras. Each added one keeps up to 300 MB of recordings. Removing it deletes them.")]],
   ["off", "power", "Turn the camera off", () => [
     p("Tap ", b("Turn off"), " on the Live page. The camera sensor stops, and the server refuses any video until you tap ", b("Turn on"), ". Guarding and schedules wait until then.")]],
