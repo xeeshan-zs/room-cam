@@ -8,6 +8,7 @@ import * as push from "./push.js";
 const DAY = 86400000, TRASH_DAYS = 7;
 let waitingSince = Date.now(), state = null, clips = [], day = dayStart(Date.now()), installEvent = null, wakeLock = null;
 const live = new Live(), player = new Player();
+let me = null;
 let view = "clips", selecting = false, busy = false, shown = [];
 const picked = new Set();
 
@@ -49,12 +50,21 @@ renderTheme();
 // ==================== start and log in ====================
 
 async function start() {
-  try { state = await api("/api/state"); } catch (e) {
+  try {
+    me = await api("/api/me");
+    if (me.admin) state = await api("/api/state");
+  } catch (e) {
     if (!$("login").hidden) return;
     return showLogin(e.message === "Log in first" ? "" : e.message);
   }
   $("login").hidden = true;
   $("app").hidden = false;
+  if (!me.admin) {          // no camera yet: only the account
+    document.querySelector(".tabs").hidden = true;
+    $("room-name").textContent = me.username;
+    $("status").textContent = "No cameras yet";
+    return route();
+  }
   live.start();
   route();
   render();
@@ -64,21 +74,61 @@ async function start() {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (tz && state.settings.tz === "UTC" && tz !== "UTC") change({ tz });
 }
-function showLogin(message = "") {
+function showForm(id) {
   live.stop();
   $("app").hidden = true;
   $("login").hidden = false;
+  for (const form of ["login-form", "forgot-form", "join-form"]) $(form).hidden = form !== id;
+}
+function showLogin(message = "") {
+  showForm("login-form");
   $("login-error").textContent = message;
 }
 addEventListener("logged-out", () => showLogin());
+const entered = () => { history.replaceState(null, "", "/"); location.reload(); };   // a fresh page, nothing left from before
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("login-error").textContent = "";
   try {
-    await api("/api/login", "POST", { password: $("password").value });
-    $("password").value = "";
-    start();
+    await api("/api/login", "POST", { user: $("login-user").value, password: $("password").value });
+    entered();
   } catch (err) { $("login-error").textContent = err.message; }
+});
+$("forgot").addEventListener("click", () => { $("forgot-note").textContent = ""; $("forgot-user").value = $("login-user").value; showForm("forgot-form"); });
+for (const b of document.querySelectorAll(".back")) b.addEventListener("click", () => showLogin());
+$("forgot-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/forgot", "POST", { user: $("forgot-user").value });
+    $("forgot-note").textContent = "If that account exists, the admin has been told.";
+  } catch (err) { $("forgot-note").textContent = err.message; }
+});
+
+// An invite or reset link. The secret part stays after the #, so it is never sent just by opening it.
+let joinToken = "";
+async function openLink() {
+  const token = location.hash.match(/^#join=([0-9a-f]+)$/)?.[1];
+  if (!token) return false;
+  history.replaceState(null, "", "/");
+  try {
+    const { email, username } = await api("/api/link", "POST", { token });
+    joinToken = token;
+    showForm("join-form");
+    $("join-title").textContent = username ? "Set a new password" : "Set up your account";
+    $("join-email").textContent = email;
+    $("join-user").value = username || "";
+    $("join-user").readOnly = !!username;
+    $("join-error").textContent = "";
+  } catch (err) { showLogin(err.message); }
+  return true;
+}
+$("join-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("join-error").textContent = "";
+  try {
+    await api("/api/join", "POST", { token: joinToken, username: $("join-user").value, password: $("join-pass").value });
+    entered();
+  } catch (err) { $("join-error").textContent = err.message; }
 });
 
 // ==================== pages ====================
@@ -97,7 +147,7 @@ function returnToSettings() {
 }
 function route() {
   if (page === "settings") settingsAt = scrollY;
-  page = PAGES.find((p) => `#${p}` === location.hash) || "live";
+  page = me && !me.admin ? "settings" : PAGES.find((p) => `#${p}` === location.hash) || "live";
   for (const p of PAGES) $(p).hidden = p !== page;
   if (page === "guide") buildGuide();
   if (page === "about") buildAbout();
@@ -109,7 +159,8 @@ function route() {
   if (page === "recordings") renderRecordings(); else stopSelecting();
   if (page === "settings") returnToSettings(); else scrollTo(0, 0);
 }
-addEventListener("hashchange", () => {
+addEventListener("hashchange", async () => {
+  if (await openLink()) return;
   if ($("app").hidden) return;
   if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(route); else route();
 });
@@ -479,14 +530,29 @@ const time = (key) => h("input", { type: "time", value: state.settings[key], onc
 const group = (title, ...children) => h("div", { class: "group glass" }, h("h2", {}, title), ...children.filter(Boolean));
 
 function buildSettings() {
-  if (!state) return;
+  if (!me) return;
   const look = h("div", { class: "segment", id: "theme-pick", role: "radiogroup", "aria-label": "Theme" },
     ...[["light", "Light"], ["dark", "Dark"], ["auto", "Auto"]].map(([v, t]) => h("button", { role: "radio", onclick: (e) => theme.set(v, e.currentTarget) }, t)));
   const looks = h("div", { class: "looks", id: "look-pick", role: "radiogroup", "aria-label": "Look" },
     ...[["glass", "Glass"], ["oneui", "One UI"], ["material", "Material"], ["nothing", "Nothing"]].map(([v, t]) =>
       h("button", { role: "radio", "data-look": v, onclick: (e) => theme.wear(v, e.currentTarget) }, h("span", { class: "swatch", "aria-hidden": "true" }), t)));
+  const theming = group("Theme", looks, look, h("p", { class: "quiet", style: "margin-top:.7rem" }, "Auto is light, and turns dark while the camera is guarding."));
+  const leave = (path) => attempt(async () => { await push.turnOff().catch(() => {}); await api(path, "POST", {}); entered(); });
+  const account = [group("Password", passwordForm()),
+    group("This app",
+      installEvent || matchMedia("(display-mode: standalone)").matches || navigator.standalone ? null
+        : h("p", { class: "quiet" }, "To install it, open your browser's menu and choose Add to Home screen."),
+      h("div", { class: "buttons" },
+        installEvent ? h("button", { class: "primary", onclick: install }, "Install app") : null,
+        h("button", { class: "plain", onclick: leave("/api/logout") }, "Log out"),
+        h("button", { class: "plain", onclick: leave("/api/logout-all") }, "Log out everywhere")))];
+  if (!me.admin) {
+    $("settings").replaceChildren(group("No cameras yet", h("p", {}, "Adding your own cameras comes in the next update.")), theming, ...account);
+    return renderTheme();
+  }
   $("settings").replaceChildren(
-    group("Theme", looks, look, h("p", { class: "quiet", style: "margin-top:.7rem" }, "Auto is light, and turns dark while the camera is guarding.")),
+    theming,
+    accountsGroup(),
     group("Schedule",
       row("Start guarding", "Used when guarding is set to Schedule", time("start")),
       row("Stop guarding", null, time("end"))),
@@ -509,16 +575,10 @@ function buildSettings() {
       row("Keep recordings for", "Starred ones stay until you delete them", choose("keepDays", [[1, "1 day"], [3, "3 days"], [7, "7 days"], [14, "14 days"], [30, "30 days"]], Number))),
     group("Camera", h("dl", { class: "facts", id: "health" }),
       row("Room name", null, h("input", { type: "text", maxLength: 40, value: state.settings.name, onchange: (e) => e.target.value.trim() && change({ name: e.target.value.trim() }) }))),
-    group("Password", passwordForm()),
     h("div", { class: "group glass phone-only" }, h("h2", {}, "Help"), h("div", { class: "links" },
       h("a", { href: "#guide" }, icon("guide"), "Guide", icon("more")),
       h("a", { href: "#about" }, icon("about"), "About", icon("more")))),
-    group("This app",
-      installEvent || matchMedia("(display-mode: standalone)").matches || navigator.standalone ? null
-        : h("p", { class: "quiet" }, "To install it, open your browser's menu and choose Add to Home screen."),
-      h("div", { class: "buttons" },
-        installEvent ? h("button", { class: "primary", onclick: install }, "Install app") : null,
-        h("button", { class: "plain", onclick: attempt(async () => { await push.turnOff().catch(() => {}); await api("/api/logout", "POST", {}); showLogin(); }) }, "Log out"))));
+    ...account);
   renderHealth();
   renderTheme();
 }
@@ -541,6 +601,44 @@ function phoneRow() {
   return h("div", {}, row("Notifications on this phone", "No Telegram or VPN needed", box), h("div", { class: "buttons" }, test));
 }
 
+// ---------- accounts (admin) ----------
+function shareLink(token) {
+  const url = `${location.origin}/#join=${token}`, box = $("confirm");
+  box.onclose = null;
+  box.replaceChildren(h("h2", {}, "Send this link"), h("p", { class: "quiet" }, "It works once, for 48 hours. Send it only to the person it's for."),
+    h("input", { type: "text", readOnly: true, value: url, "aria-label": "Link", style: "width:100%;margin-top:.8rem", onfocus: (e) => e.target.select() }),
+    h("div", { class: "buttons" },
+      h("button", { class: "primary", onclick: attempt(async () => { await navigator.clipboard.writeText(url); toast("Link copied"); }) }, "Copy"),
+      navigator.share ? h("button", { class: "plain", onclick: () => navigator.share({ url }).catch(() => {}) }, "Share") : null,
+      h("button", { class: "plain", onclick: () => box.close() }, "Done")));
+  box.showModal();
+}
+function accountsGroup() {
+  const list = h("div", {});
+  const load = attempt(async () => {
+    const users = await api("/api/users");
+    list.replaceChildren(...users.map((u) => h("div", { class: "row account" },
+      h("span", {}, u.username || u.email, h("small", {}, u.asked ? "Asked for a password reset" : u.joined ? u.email : "Invited, not joined yet")),
+      h("div", { class: "row-buttons" },
+        h("button", { class: "plain", onclick: attempt(async () => { shareLink((await api(`/api/users/${u.id}/link`, "POST", {})).token); load(); }) }, u.joined ? "Reset link" : "New link"),
+        h("button", { class: "plain", onclick: attempt(async () => {
+          if (!(await ask("Remove this account?", `${u.username || u.email} won't be able to log in.`, "Remove"))) return;
+          await api(`/api/users/${u.id}`, "DELETE");
+          load();
+        }) }, "Remove")))));
+  });
+  const email = h("input", { type: "email", required: true, placeholder: "name@example.com", "aria-label": "Email of the new account" });
+  const form = h("form", { class: "stack", onsubmit: attempt(async (e) => {
+    e.preventDefault();
+    const { token } = await api("/api/users", "POST", { email: email.value });
+    form.reset();
+    shareLink(token);
+    load();
+  }) }, email, h("div", {}, h("button", { class: "primary" }, "Invite")));
+  load();
+  return group("Accounts", h("p", { class: "quiet" }, "Invited people can't see your camera."), list, form);
+}
+
 function passwordForm() {
   const box = (id, label, hint) => [h("label", { htmlFor: id }, label),
     h("div", { class: "field" }, h("input", { id, type: "password", required: true, autocomplete: id === "old-pass" ? "current-password" : "new-password", ...hint }),
@@ -558,7 +656,7 @@ function passwordForm() {
       toast("Password changed. Other devices are logged out.");
     } catch (err) { error.textContent = err.message; }
     button.disabled = false;
-  } }, h("input", { type: "text", name: "username", autocomplete: "username", value: "room", hidden: true }),
+  } }, h("input", { type: "text", name: "username", autocomplete: "username", value: me.username, hidden: true }),
   ...box("old-pass", "Current password", {}), ...box("new-pass", "New password", { minLength: 10, placeholder: "10 or more characters" }),
   error, h("div", {}, h("button", { class: "primary" }, "Change password")));
   return form;
@@ -636,4 +734,4 @@ function editZones() {
 }
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
-start();
+openLink().then((linked) => linked || start());

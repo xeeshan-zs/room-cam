@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import { Auth, MIN_PASSWORD, cookie } from "./auth.js";
+import { Auth, cookie, hex } from "./auth.js";
+import { Accounts } from "./accounts.js";
 import { isArmed, msToNextSwitch } from "./schedule.js";
 import { isPushAddress, newKeys, sendPush } from "./push.js";
 
@@ -68,7 +69,12 @@ export class Room extends DurableObject {
     this.auth = new Auth(env, () => this.get("password", null), (value) => this.set("password", value));
     // Answers the camera's pings without waking this object, which keeps idle time free.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    this.accounts = new Accounts(this);
     ctx.blockConcurrencyWhile(async () => {
+      // A new VIEW_PASSWORD set from the computer is a reset: forget the phones that were getting alerts.
+      const print = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${env.CAMERA_TOKEN}:${env.VIEW_PASSWORD}`)));
+      if (this.get("adminPrint", print) !== print) this.sql.exec("DELETE FROM phones");
+      this.set("adminPrint", print);
       this.pushKeys = this.get("pushKeys", null);
       if (!this.pushKeys) this.set("pushKeys", this.pushKeys = await newKeys());
       if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + MINUTE);
@@ -83,31 +89,10 @@ export class Room extends DurableObject {
     this.sql.exec("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", key, JSON.stringify(value));
   }
 
-  // ---------- login limits ----------
-  // Returns an error response, or nothing if the password is right. The try is counted before the
-  // check, so sending many guesses at once doesn't get around the limit.
-  async tryPassword(request, password) {
-    const ip = request.headers.get("CF-Connecting-IP") || "local";
-    const now = Date.now();
-    this.sql.exec("DELETE FROM logins WHERE until < ?", now);
-    const row = this.sql.exec("SELECT fails, until FROM logins WHERE ip = ?", ip).toArray()[0];
-    if (row?.fails >= 5) return json({ error: `Too many tries. Wait ${Math.ceil((row.until - now) / MINUTE)} min.` }, 429);
-    this.sql.exec(`INSERT INTO logins (ip, fails, until) VALUES (?1, 1, ?2)
-      ON CONFLICT (ip) DO UPDATE SET fails = fails + 1, until = ?2`, ip, now + 15 * MINUTE);
-    if (typeof password !== "string" || password.length > 200 || !(await this.auth.check(password))) return json({ error: "That password isn't right." }, 401);
-    this.sql.exec("DELETE FROM logins WHERE ip = ?", ip);
-  }
-
-  async changePassword(request, { current, next }) {
-    if (typeof next !== "string" || next.length < MIN_PASSWORD || next.length > 200) return json({ error: `Use at least ${MIN_PASSWORD} characters for the new password.` }, 400);
-    if (next === current) return json({ error: "The new password is the same as the old one." }, 400);
-    const refused = await this.tryPassword(request, current);
-    if (refused) return refused.status === 401 ? json({ error: "Your current password isn't right." }, 403) : refused;
-    await this.auth.change(next);
-    this.sql.exec("DELETE FROM phones");   // the app adds this device back
-    // Other devices are logged out now, so cut their live video too. This one reconnects with its new session.
-    for (const ws of this.ctx.getWebSockets("viewer")) { try { ws.close(4001, "Password changed"); } catch {} }
-    return json({ ok: true }, 200, { "Set-Cookie": await this.auth.newCookie() });
+  // Other devices must not keep watching or being told things. This one reconnects and signs up again.
+  adminSessionsEnded() {
+    this.sql.exec("DELETE FROM phones");
+    for (const ws of this.ctx.getWebSockets("viewer")) { try { ws.close(4001, "Logged out"); } catch {} }
   }
 
   // ---------- phone notifications ----------
@@ -195,14 +180,23 @@ export class Room extends DurableObject {
     const method = request.method;
     const body = method === "GET" || method === "DELETE" ? {} : (await request.json().catch(() => null)) ?? {};
 
-    if (path === "/api/login" && method === "POST") {
-      return (await this.tryPassword(request, body.password)) || json({ ok: true }, 200, { "Set-Cookie": await this.auth.newCookie() });
-    }
-    if (!(await this.auth.loggedIn(request))) return json({ error: "Log in first" }, 401);
+    const accounts = this.accounts;
+    if (path === "/api/login" && method === "POST") return accounts.login(request, body);
+    if (["/api/link", "/api/join", "/api/forgot"].includes(path) && method === "POST") return accounts.public(request, path, body);
+    const me = await accounts.who(request);
+    if (!me) return json({ error: "Log in first" }, 401);
 
+    // Logging out also empties the browser's cache, so recording pictures don't stay behind.
+    const out = { "Set-Cookie": cookie("", 0), "Clear-Site-Data": '"cache"' };
+    if (path === "/api/me") return json(me);
+    if (path === "/api/logout" && method === "POST") return json({ ok: true }, 200, out);
+    if (path === "/api/logout-all" && method === "POST") { accounts.logoutAll(me); return json({ ok: true }, 200, out); }
+    if (path === "/api/password" && method === "POST") return accounts.changePassword(request, me, body);
+
+    // Everything below is admin's: the accounts, and the camera. Anyone else stops here.
+    if (!me.admin) return json({ error: "Your account has no camera yet." }, 403);
+    if (path === "/api/users" || path.startsWith("/api/users/")) return accounts.manage(method, path, body);
     if (path === "/ws/view") return this.connect(request, false);
-    if (path === "/api/logout" && method === "POST") return json({ ok: true }, 200, { "Set-Cookie": cookie("", 0) });
-    if (path === "/api/password" && method === "POST") return this.changePassword(request, body);
 
     if (path === "/api/state") return json(this.state());
 

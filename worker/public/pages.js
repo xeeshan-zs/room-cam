@@ -43,11 +43,15 @@ const TOPICS = [
       ["On the computer, in the project's ", h("code", {}, "worker"), " folder, run this and paste the token when it asks:", code("npx wrangler secret put TELEGRAM_BOT_TOKEN"), "Type that line exactly as it is. The token goes in only when it asks for the value."],
       "Send your new bot any message.", ["In Settings here, tap ", b("Connect Telegram"), "."]),
     p("Where Telegram is blocked, you need a VPN on your phone to read alerts. The camera doesn't need one.")]],
+  ["accounts", "lock", "Invite other people", () => [
+    steps(["As admin, open ", b("Settings"), ", then ", b("Accounts"), "."], ["Type their email and tap ", b("Invite"), "."], "Send them the link. It works once, for 48 hours."),
+    p("They can't see your camera. Adding their own comes in a later update.")]],
   ["off", "power", "Turn the camera off", () => [
     p("Tap ", b("Turn off"), " on the Live page. The camera sensor stops, and the server refuses any video until you tap ", b("Turn on"), ". Guarding and schedules wait until then.")]],
   ["password", "lock", "Change or reset the password", () => [
     p("In Settings, under Password, type your current password and a new one. Your other devices are logged out."),
-    p(b("Forgot it?"), " On the computer, in the ", h("code", {}, "worker"), " folder, run this and type a new one with 10 or more characters:"),
+    p("Forgot it? Tap ", b("Forgot password?"), " on the login page. The admin is told and sends you a reset link."),
+    p(b("Admin forgot it?"), " On the computer, in the ", h("code", {}, "worker"), " folder, run this and type a new one with 10 or more characters:"),
     code("npx wrangler secret put VIEW_PASSWORD"), go("#settings", "Go to Settings")]],
   ["slow", "bolt", "Video is slow or stops", () => [
     points(["Look at ", b("Time to send a frame"), " in Settings, under Camera. Under 150 ms is good. Over 400 ms means the Wi-Fi is struggling."],
@@ -88,7 +92,7 @@ export function buildAbout() {
           spot("cloud", "Cloudflare", "A Worker passes on live video and stores recordings on the free plan."),
           spot("phone", "Your phone", "This app shows it. Alerts arrive as notifications or on Telegram."))),
       h("div", { class: "glass card" }, h("h3", {}, "Privacy"),
-        h("p", {}, "Video goes only to your own Cloudflare account. It's sent only while you watch or while something moves, and this app has no ads or tracking."),
+        h("p", {}, "Video goes only to the Cloudflare account of whoever runs this server. It's sent only while you watch or while something moves, and this app has no ads or tracking."),
         h("p", { class: "quiet" }, "It isn't end-to-end encrypted, so whoever controls the Cloudflare account can see it. This is a hobby project, not a certified alarm.")),
       h("div", { class: "glass card" }, h("h3", {}, "Version"),
         h("dl", { class: "facts" }, h("dt", {}, "App"), h("dd", {}, VERSION), h("dt", {}, "Licence"), h("dd", {}, "MIT"),

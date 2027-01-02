@@ -259,6 +259,57 @@ try {
     cookie = fresh;
   });
 
+  await step("invited accounts work once, and can't touch the camera or other accounts", async () => {
+    const mine = cookie, post = (path, body) => call(path, "POST", body);
+    const { token } = await (await post("/api/users", { email: "Friend@Example.test" })).json();
+    assert.equal((await post("/api/users", { email: "friend@example.test" })).status, 400);
+    cookie = "";
+    assert.deepEqual(await (await post("/api/link", { token })).json(), { email: "friend@example.test", username: null });
+    assert.equal((await post("/api/join", { token, username: "admin", password: "friend-password-1" })).status, 400);
+    assert.equal((await post("/api/join", { token, username: "friend", password: "short" })).status, 400);
+    const both = await Promise.all([1, 2].map(() => post("/api/join", { token, username: "friend", password: "friend-password-1" })));
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 410], "a link works once, even when sent twice at once");
+    assert.equal((await post("/api/link", { token })).status, 410);
+    const login = await post("/api/login", { user: "FRIEND@example.test", password: "friend-password-1" });
+    assert.equal(login.status, 200, "email works as well as username");
+    cookie = login.headers.get("set-cookie").split(";")[0];
+    assert.deepEqual(await (await call("/api/me")).json(), { id: 1, username: "friend", email: "friend@example.test", admin: false });
+    for (const [method, path] of [["GET", "/api/state"], ["GET", "/api/clips"], ["GET", "/api/clips/1/thumb"], ["GET", "/api/clips/1/chunks/0"],
+      ["DELETE", "/api/clips/1"], ["PATCH", "/api/clips/1"], ["POST", "/api/clips/bulk"], ["PATCH", "/api/settings"], ["POST", "/api/record"],
+      ["POST", "/api/telegram/find"], ["POST", "/api/telegram/connect"], ["POST", "/api/alert-test"], ["GET", "/api/push/key"], ["GET", "/api/push/latest"],
+      ["POST", "/api/push/on"], ["GET", "/api/users"], ["POST", "/api/users"], ["DELETE", "/api/users/1"], ["POST", "/api/users/1/link"]]) {
+      assert.equal((await call(path, method, method === "GET" ? undefined : {})).status, 403, `${method} ${path}`);
+    }
+    await assert.rejects(new Promise((ok, no) => {
+      const ws = new WebSocket(`${BASE.replace("http", "ws")}/ws/view`, { headers: { Cookie: cookie, Origin: BASE } });
+      ws.on("open", ok); ws.on("error", no);
+    }), /403/);
+
+    const theirs = cookie;
+    await post("/api/logout-all", {});
+    assert.equal((await call("/api/me")).status, 401, "log out everywhere ends the session");
+    assert.equal((await post("/api/forgot", { user: "friend" })).status, 200);
+    assert.equal((await post("/api/forgot", { user: "nobody" })).status, 200);
+    cookie = mine;
+    const [friend] = await (await call("/api/users")).json();
+    assert.equal(friend.asked, 1);
+    const reset = (await (await post(`/api/users/${friend.id}/link`, {})).json()).token;
+    cookie = "";
+    const done = await post("/api/join", { token: reset, username: "ignored", password: "friend-password-2" });
+    assert.equal(done.status, 200);
+    cookie = done.headers.get("set-cookie").split(";")[0];
+    assert.equal((await (await call("/api/me")).json()).username, "friend", "a reset keeps the username");
+    assert.equal((await post("/api/password", { current: "friend-password-2", next: "friend-password-3" })).status, 200);
+    assert.equal((await post("/api/login", { user: "friend", password: "friend-password-2" })).status, 401);
+    const signedIn = (await post("/api/login", { user: "friend", password: "friend-password-3" })).headers.get("set-cookie").split(";")[0];
+    cookie = mine;
+    await call(`/api/users/${friend.id}`, "DELETE");
+    cookie = signedIn;
+    assert.equal((await call("/api/me")).status, 401, "a removed account is logged out");
+    cookie = mine;
+    assert.notEqual(theirs, mine);
+  });
+
   await step("password guessing is blocked", async () => {
     const all = await Promise.all([...Array(20)].map((_, i) => call("/api/login", "POST", { password: `guess${i}` })));
     assert.equal(all.filter((r) => r.status === 401).length, 5, "only five guesses get checked, even at once");

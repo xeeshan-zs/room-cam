@@ -3,7 +3,7 @@ const enc = new TextEncoder();
 export const SESSION_DAYS = 30;
 export const MIN_PASSWORD = 10;
 
-const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+export const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 // Hash both sides first so the comparison takes the same time whatever the length.
 export async function sameSecret(a, b) {
@@ -16,7 +16,7 @@ async function hmac(secret, text) {
   return hex(await crypto.subtle.sign("HMAC", key, enc.encode(text)));
 }
 
-async function slowHash(password, salt) {
+export async function slowHash(password, salt) {
   const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
   return hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode(salt), iterations: 100000 }, key, 256));
 }
@@ -50,19 +50,6 @@ export class Auth {
   async sign(text) {
     const saved = await this.changed();
     return hmac(`session:${saved ? saved.hash : this.env.VIEW_PASSWORD}:${this.env.CAMERA_TOKEN}`, text);
-  }
-
-  async newCookie() {
-    const expires = String(Date.now() + SESSION_DAYS * 86400000);
-    return cookie(`${expires}.${await this.sign(expires)}`);
-  }
-
-  async loggedIn(request) {
-    const match = /(?:^|;\s*)session=([^;]+)/.exec(request.headers.get("Cookie") || "");
-    if (!match) return false;
-    const [expires, mac] = match[1].split(".");
-    if (!mac || !(Number(expires) > Date.now())) return false;
-    return sameSecret(mac, await this.sign(expires));
   }
 }
 

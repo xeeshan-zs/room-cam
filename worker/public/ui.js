@@ -1,4 +1,4 @@
-export const VERSION = "1.10.0";
+export const VERSION = "2.0.0";
 
 export const $ = (id) => document.getElementById(id);
 

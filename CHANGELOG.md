@@ -2,6 +2,14 @@
 
 Every update to the project is listed here, newest first.
 
+## 2.0.0 (2 January 2027)
+
+- Accounts. The first one is `admin`, with the password you already use. Admin invites people with a one-time link.
+- Forgot password: the admin is told and sends a reset link.
+- Log out everywhere. Logging out now also clears cached recording pictures.
+- Login tries are limited per account as well as per address.
+- Everyone has to log in again after this update.
+
 ## 1.10.0 (2 January 2027)
 
 - One UI, Material and Nothing each have their own layout and controls: a tall title in One UI, an app bar and navigation bar in Material, and picture tiles and round buttons in Nothing.

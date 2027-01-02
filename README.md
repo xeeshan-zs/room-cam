@@ -18,6 +18,7 @@ The glass picks up soft colours from the live picture. Choose a light or dark th
 - **Trash** that keeps deleted recordings for 7 days, and select several to act on at once
 - **Areas to ignore**, such as a fan or a curtain
 - **Guide** built into the app
+- **Accounts**: the admin invites people with a one-time link. Their own cameras come in a later update
 - **Installable** on Android, iPhone and desktop
 
 ## How it works
@@ -57,7 +58,7 @@ The camera connects out to the Worker, so it works behind any router. It sends v
    | Partition Scheme | 16M Flash (3MB APP/9.9MB FATFS) |
 
 3. Plug in the **TTL** USB-C port and upload. Serial Monitor at 115200 should say `Connected to the cloud`.
-4. Open the address from step 1 on your phone, log in, and install the app.
+4. Open the address from step 1 on your phone, log in as `admin` with that password, and install the app.
 
 ## Free plan limits
 
@@ -67,7 +68,7 @@ Recordings use the 5 GB that Cloudflare's free plan gives Durable Objects. The a
 
 - Secrets live in Cloudflare and in `secrets.h`, which is in `.gitignore`. Never commit that file.
 - Change the password in the app under **Settings > Password**. If you forget it, run `npx wrangler secret put VIEW_PASSWORD` in `worker/` and enter a new one.
-- The app needs a password, blocks an address after 5 wrong tries, and only accepts requests from itself.
+- Every account needs a password, an address is blocked after 5 wrong tries, and only accepts requests from itself.
 - The camera checks the server's certificate and uses its own secret token.
 - Video is encrypted on the way, but it isn't end-to-end encrypted: whoever controls your Cloudflare account can see it.
 - If other people use the room, tell them the camera is there.

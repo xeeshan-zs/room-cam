@@ -89,6 +89,6 @@ writeFileSync(secretsFile, `// Written by npm run setup. Never commit this file.
 #define CAMERA_TOKEN ${quoted(cameraToken)}
 `);
 rl.close();
-say(`Done. Your app: https://${host}\n
+say(`Done. Your app: https://${host}  (log in as admin)\n
 Next: open room_camera_cloud/room_camera_cloud.ino in Arduino IDE and upload it.
 On your phone, open the address above, log in, and choose Install app or Add to Home screen.`);

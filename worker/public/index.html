@@ -26,12 +26,37 @@
       <img src="/icons/192.png" alt="" width="64" height="64">
       <h1>Room camera</h1>
       <p class="quiet">Log in to see your room.</p>
-      <input type="text" name="username" autocomplete="username" value="room" hidden>
+      <label for="login-user">Username or email</label>
+      <input id="login-user" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
       <label for="password">Password</label>
       <div class="field"><input id="password" name="password" type="password" autocomplete="current-password" required>
         <button type="button" class="reveal" data-for="password" aria-label="Show password"></button></div>
       <p id="login-error" class="error" role="alert"></p>
       <button class="primary">Log in</button>
+      <button type="button" id="forgot" class="text">Forgot password?</button>
+    </form>
+    <form id="forgot-form" class="glass login-card" hidden>
+      <h1>Forgot password</h1>
+      <p class="quiet">The admin will be told, and can send you a link to set a new one.</p>
+      <label for="forgot-user">Username or email</label>
+      <input id="forgot-user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <p id="forgot-note" role="status"></p>
+      <button class="primary">Ask for a reset link</button>
+      <p class="quiet">Are you the admin? On your computer, in the <code>worker</code> folder, run <code>npx wrangler secret put VIEW_PASSWORD</code>.</p>
+      <button type="button" class="text back">Back to log in</button>
+    </form>
+    <form id="join-form" class="glass login-card" hidden>
+      <h1 id="join-title">Set up your account</h1>
+      <p id="join-email" class="quiet"></p>
+      <label for="join-user">Username</label>
+      <input id="join-user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="30" required>
+      <label for="join-pass">New password</label>
+      <div class="field"><input id="join-pass" type="password" autocomplete="new-password" minlength="10" placeholder="10 or more characters" required>
+        <button type="button" class="reveal" data-for="join-pass" aria-label="Show password"></button></div>
+      <p id="join-error" class="error" role="alert"></p>
+      <button class="primary">Save and log in</button>
+      <p class="quiet">Whoever runs this server can technically access what its cameras record.</p>
+      <button type="button" class="text back">Back to log in</button>
     </form>
     <p class="credit">Built by <a href="https://zeeshan-sarfraz.web.app" target="_blank" rel="noopener">Zeeshan Sarfraz</a></p>
   </div>
