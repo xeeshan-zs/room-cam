@@ -28,14 +28,16 @@ const TOPICS = [
     points("Pick a day, then tap a recording or an amber mark on the day strip. Slide along the strip to preview.",
       "Tap the speed button to play up to 8 times faster.",
       [b("Star"), " a recording to keep it. Others are deleted after the number of days set in Settings, or sooner if storage fills up."],
-      [b("Save video"), " makes an MP4 you can share."]), go("#recordings", "Go to Recordings")]],
+      [b("Download"), " saves an MP4 to your phone's Downloads."],
+      ["Tap ", b("Select"), " to star, download or delete several at once."],
+      ["Deleted recordings wait in ", b("Trash"), " for 7 days. Open it to restore them or delete them forever."]), go("#recordings", "Go to Recordings")]],
   ["tune", "tune", "Stop false alerts", () => [
     points(["Lower ", b("Sensitivity"), " in Settings if it records nothing useful. Raise it if it misses you."],
       ["Use ", b("Areas to ignore"), " to paint over a fan, a curtain or a screen."],
       "Night pictures are grainy. Leave a small light on for better results."), go("#settings", "Go to Settings")]],
   ["telegram", "send", "Get alerts on Telegram", () => [
     steps(["In Telegram, message ", b("@BotFather"), " and send ", h("code", {}, "/newbot"), ". Copy the token it gives you."],
-      ["On the computer, in the project's ", h("code", {}, "worker"), " folder, run this and paste the token when it asks:", code("npx wrangler secret put TELEGRAM_BOT_TOKEN")],
+      ["On the computer, in the project's ", h("code", {}, "worker"), " folder, run this and paste the token when it asks:", code("npx wrangler secret put TELEGRAM_BOT_TOKEN"), "Type that line exactly as it is. The token goes in only when it asks for the value."],
       "Send your new bot any message.", ["In Settings here, tap ", b("Connect Telegram"), "."]),
     p("Where Telegram is blocked, you need a VPN on your phone to read alerts. The camera doesn't need one.")]],
   ["off", "power", "Turn the camera off", () => [

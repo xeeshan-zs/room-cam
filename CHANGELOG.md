@@ -2,6 +2,13 @@
 
 Every update to the project is listed here, newest first.
 
+## 1.6.0 (2 January 2027)
+
+- Deleted recordings go to Trash. Restore them from there, or they're deleted for good after 7 days. If storage fills up, the trash is emptied first.
+- Select several recordings to star, download, delete or restore them together.
+- Download saves the MP4 straight to your phone instead of opening the share menu.
+- Heavier frosted glass, and a charcoal grey dark theme instead of navy.
+
 ## 1.5.0 (2 January 2027)
 
 - The camera adapts to its Wi-Fi: smaller, lighter pictures when sending is slow, sharper ones when it recovers.

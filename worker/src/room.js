@@ -8,6 +8,7 @@ const CHUNK_BYTES = 512 * 1024;
 const CHUNK_MS = 8000;
 const MAX_CLIP_MS = 10 * MINUTE;
 const MAX_MANUAL_MS = 5 * MINUTE;
+const TRASH_DAYS = 7;
 const ONLINE_MS = 75000;            // the camera pings every 20 s
 const MAX_UNREAD = 3;               // frames a slow viewer may have in flight
 
@@ -50,6 +51,11 @@ export class Room extends DurableObject {
       CREATE TABLE IF NOT EXISTS chunks (clip INTEGER NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (clip, seq));
       CREATE TABLE IF NOT EXISTS logins (ip TEXT PRIMARY KEY, fails INTEGER NOT NULL, until INTEGER NOT NULL);
     `);
+    // Added after 1.5.0: when a clip was moved to the trash, and when it was last taken out.
+    const columns = this.sql.exec("SELECT name FROM pragma_table_info('clips')").toArray().map((c) => c.name);
+    for (const name of ["deleted", "restored"]) {
+      if (!columns.includes(name)) this.sql.exec(`ALTER TABLE clips ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0`);
+    }
     this.settings = { ...DEFAULTS, ...this.get("settings", {}) };
     this.used = this.sql.exec("SELECT COALESCE(SUM(bytes), 0) AS n FROM clips").one().n;
     this.clip = null;          // the recording being written
@@ -204,8 +210,10 @@ export class Room extends DurableObject {
 
     if (path === "/api/clips") {
       return json(this.sql.exec(
-        "SELECT id, started, duration, frames, bytes, kind, starred FROM clips WHERE frames > 0 ORDER BY started DESC LIMIT 2000").toArray());
+        "SELECT id, started, duration, frames, bytes, kind, starred, deleted FROM clips WHERE frames > 0 ORDER BY started DESC LIMIT 2000").toArray());
     }
+
+    if (path === "/api/clips/bulk" && method === "POST") return this.bulk(body);
 
     const match = /^\/api\/clips\/(\d+)(?:\/(thumb|chunks)(?:\/(\d+))?)?$/.exec(path);
     if (match) return this.clipRequest(method, Number(match[1]), match[2], match[3], body);
@@ -234,11 +242,32 @@ export class Room extends DurableObject {
     }
     if (method === "DELETE" && !part) {
       if (this.clip?.id === id) return json({ error: "This is still recording." }, 409);
-      this.removeClip(clip);
-      this.tellViewers();
-      return json({ ok: true });
+      return this.bulk({ action: "trash", ids: [id] });
     }
     return json({ error: "Not found" }, 404);
+  }
+
+  // One action on many recordings. Only something already in the trash can be deleted for good.
+  bulk({ action, ids }) {
+    const actions = ["trash", "restore", "delete", "star", "unstar"];
+    if (!actions.includes(action) || !Array.isArray(ids) || !ids.length || ids.length > 2000 || !ids.every(Number.isInteger)) {
+      return json({ error: "That isn't something you can do to recordings." }, 400);
+    }
+    const now = Date.now();
+    let done = 0;
+    for (const id of ids) {
+      if (this.clip?.id === id && (action === "trash" || action === "delete")) continue;
+      const clip = this.sql.exec("SELECT id, bytes, deleted FROM clips WHERE id = ?", id).toArray()[0];
+      if (!clip) continue;
+      if (action === "trash" && !clip.deleted) this.sql.exec("UPDATE clips SET deleted = ? WHERE id = ?", now, id);
+      else if (action === "restore" && clip.deleted) this.sql.exec("UPDATE clips SET deleted = 0, restored = ? WHERE id = ?", now, id);
+      else if (action === "delete" && clip.deleted) this.removeClip(clip);
+      else if (action === "star" || action === "unstar") this.sql.exec("UPDATE clips SET starred = ? WHERE id = ?", +(action === "star"), id);
+      else continue;
+      done++;
+    }
+    this.tellViewers();
+    return json({ ok: true, done });
   }
 
   nextId() {
@@ -408,7 +437,9 @@ export class Room extends DurableObject {
 
   makeSpace() {
     while (this.used > CAP_BYTES) {
-      const oldest = this.sql.exec("SELECT id, bytes FROM clips WHERE starred = 0 AND id != ? ORDER BY started LIMIT 1", this.clip?.id ?? -1).toArray()[0];
+      // The trash goes first, then the oldest unstarred recording.
+      const oldest = this.sql.exec(`SELECT id, bytes FROM clips WHERE (starred = 0 OR deleted > 0) AND id != ?
+        ORDER BY deleted = 0, started LIMIT 1`, this.clip?.id ?? -1).toArray()[0];
       if (!oldest) return;
       this.removeClip(oldest);
     }
@@ -417,7 +448,8 @@ export class Room extends DurableObject {
   cleanUp() {
     const before = Date.now() - this.settings.keepDays * DAY;
     const current = this.clip?.id ?? -1;
-    for (const clip of this.sql.exec("SELECT id, bytes FROM clips WHERE starred = 0 AND started < ? AND id != ?", before, current).toArray()) this.removeClip(clip);
+    for (const clip of this.sql.exec("SELECT id, bytes FROM clips WHERE deleted = 0 AND starred = 0 AND MAX(started, restored) < ? AND id != ?", before, current).toArray()) this.removeClip(clip);
+    for (const clip of this.sql.exec("SELECT id, bytes FROM clips WHERE deleted > 0 AND deleted < ?", Date.now() - TRASH_DAYS * DAY).toArray()) this.removeClip(clip);
     // Clips cut off before their first save have nothing to play.
     for (const clip of this.sql.exec("SELECT id, bytes FROM clips WHERE frames = 0 AND started < ? AND id != ?", Date.now() - MINUTE, current).toArray()) this.removeClip(clip);
     this.sql.exec("DELETE FROM logins WHERE until < ?", Date.now());

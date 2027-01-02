@@ -1,6 +1,6 @@
 // Keeps the app itself available offline. Video and API calls always go to the network.
-const CACHE = "room-v1.5.0";
-const SHELL = ["/", "/style.css", "/app.js", "/player.js", "/live.js", "/ui.js", "/pages.js", "/theme.js", "/fonts/schibsted-grotesk.woff2",
+const CACHE = "room-v1.6.0";
+const SHELL = ["/", "/style.css", "/app.js", "/player.js", "/live.js", "/ui.js", "/pages.js", "/theme.js", "/video.js", "/fonts/schibsted-grotesk.woff2",
   "/vendor/mp4-muxer.mjs", "/manifest.webmanifest", "/icons/192.png"];
 
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));

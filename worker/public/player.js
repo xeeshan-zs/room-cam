@@ -1,4 +1,5 @@
-import { $, h, icon, api, ask, attempt, clock, length, longDay, position, saveFile, size, stamp, toast } from "./ui.js";
+import { $, h, icon, api, attempt, clock, longDay, position, saveFile, size, stamp, toast } from "./ui.js";
+import { download, loadFrames, makeVideo } from "./video.js";
 
 const SPEEDS = [1, 2, 4, 8];
 
@@ -34,7 +35,7 @@ export class Player extends EventTarget {
     this.now = h("span", {}, "0:00");
     this.playButton = h("button", { class: "play", onclick: () => this.toggle() });
     this.star = button("star", clip.starred ? "Starred" : "Star", attempt(() => this.toggleStar()), { class: "star", "aria-pressed": String(!!clip.starred) });
-    this.saveButton = button("save", "Save video", attempt(() => this.exportVideo()));
+    this.saveButton = button("save", "Download", attempt(() => this.exportVideo()));
 
     this.box.replaceChildren(
       h("div", { class: "player-top" },
@@ -58,19 +59,12 @@ export class Player extends EventTarget {
   }
 
   async load(token) {
-    const { count } = await api(`/api/clips/${this.clip.id}/chunks`);
-    for (let seq = 0; seq < count; seq++) {
-      const res = await fetch(`/api/clips/${this.clip.id}/chunks/${seq}`);
-      if (token !== this.token) return;
-      if (!res.ok) throw new Error("Part of this recording couldn't be loaded.");
-      const buffer = await res.arrayBuffer(), view = new DataView(buffer);
-      for (let o = 0; o + 8 <= buffer.byteLength;) {
-        const bytes = view.getUint32(o, true), at = view.getUint32(o + 4, true);
-        this.frames.push({ at, blob: new Blob([new Uint8Array(buffer, o + 8, bytes)], { type: "image/jpeg" }) });
-        o += 8 + bytes;
-      }
-      if (seq === 0) { this.note.textContent = ""; this.lastTick = performance.now(); this.loop(token); }
-    }
+    const count = await loadFrames(this.clip.id, (frames) => {
+      const first = !this.frames.length;
+      this.frames.push(...frames);
+      if (first) { this.note.textContent = ""; this.lastTick = performance.now(); this.loop(token); }
+    }, () => token === this.token);
+    if (token !== this.token) return;
     this.loaded = true;
     if (!count) this.note.textContent = "Still recording. Open it again in a few seconds.";
   }
@@ -144,54 +138,23 @@ export class Player extends EventTarget {
   }
 
   async remove() {
-    if (!(await ask("Delete this recording?", `${clock(this.clip.started)}, ${length(this.clip.duration)}. This can't be undone.`, "Delete"))) return;
-    await api(`/api/clips/${this.clip.id}`, "DELETE");
+    await api("/api/clips/bulk", "POST", { action: "trash", ids: [this.clip.id] });
     this.box.close();
-    toast("Recording deleted");
+    toast("Moved to trash. You can restore it for 7 days.");
     this.dispatchEvent(new Event("changed"));
   }
 
-  // Turns the saved pictures into a normal MP4, on this device.
   async exportVideo() {
     if (!this.loaded) throw new Error("Wait until the recording has loaded.");
-    if (!("VideoEncoder" in window)) throw new Error("This browser can't make MP4 files. Try Chrome.");
     const { clip, frames } = this, label = this.saveButton.lastChild;
     this.saveButton.disabled = true;
     try {
-      // The camera changes picture size with its Wi-Fi, so draw every frame at one size.
-      const width = 640, height = 480, page = new OffscreenCanvas(width, height), pen = page.getContext("2d");
-      const config = { codec: "avc1.42001f", width, height, bitrate: 2_000_000, framerate: 5 };
-      if (!(await VideoEncoder.isConfigSupported(config)).supported) throw new Error("This device can't make MP4 files.");
-      const { Muxer, ArrayBufferTarget } = await import("./vendor/mp4-muxer.mjs");
-      const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: "avc", width, height }, fastStart: "in-memory", firstTimestampBehavior: "offset" });
-      let failed;
-      const encoder = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (e) => (failed = e) });
-      encoder.configure(config);
-      let lastAt = -1;
-      for (let i = 0; i < frames.length; i++) {
-        if (failed) throw failed;
-        const { at, blob } = frames[i];
-        if (at <= lastAt) continue;
-        let bitmap;
-        try { bitmap = await createImageBitmap(blob); } catch { continue; }
-        const next = frames[i + 1]?.at ?? at + 200;
-        pen.drawImage(bitmap, 0, 0, width, height);
-        const frame = new VideoFrame(page, { timestamp: at * 1000, duration: Math.max(1, next - at) * 1000 });
-        encoder.encode(frame, { keyFrame: i % 25 === 0 });
-        frame.close(); bitmap.close();
-        lastAt = at;
-        label.textContent = `${Math.round((i / frames.length) * 100)}%`;
-        while (encoder.encodeQueueSize > 10) await new Promise((r) => setTimeout(r, 10));
-      }
-      await encoder.flush();
-      if (failed) throw failed;
-      muxer.finalize();
-      const blob = new Blob([muxer.target.buffer], { type: "video/mp4" });
-      await saveFile(blob, `room_${stamp(clip.started)}.mp4`);
-      toast(`Video ready, ${size(blob.size)}`);
+      const blob = await makeVideo(frames, (pct) => (label.textContent = `${pct}%`));
+      download(blob, clip.started);
+      toast(`Downloaded, ${size(blob.size)}`);
     } finally {
       this.saveButton.disabled = false;
-      label.textContent = "Save video";
+      label.textContent = "Download";
     }
   }
 }

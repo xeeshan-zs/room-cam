@@ -147,9 +147,22 @@ try {
     assert.equal(list[0].frames, 10);
     await call(`/api/clips/${list[0].id}`, "PATCH", { starred: true });
     assert.equal((await clips())[0].starred, 1);
-    await call(`/api/clips/${list[0].id}`, "DELETE");
+    const id = list[0].id, bulk = (action, ids = [id]) => call("/api/clips/bulk", "POST", { action, ids });
+    const find = async () => (await clips()).find((c) => c.id === id);
+    await call(`/api/clips/${id}`, "DELETE");
+    assert.ok((await find()).deleted > 0, "delete moves it to the trash");
+    assert.equal((await call(`/api/clips/${id}/chunks/0`)).status, 200);
+    await bulk("restore");
+    assert.equal((await find()).deleted, 0);
+    assert.equal((await (await bulk("delete")).json()).done, 0, "only the trash can be deleted for good");
+    for (const bad of [["x", [id]], ["trash", []], ["trash", ["1"]], ["trash", "1"]]) assert.equal((await bulk(...bad)).status, 400);
+    const all = (await clips()).map((c) => c.id);
+    assert.equal((await (await bulk("trash", all)).json()).done, 3);
+    assert.equal((await (await bulk("restore", all)).json()).done, 3);
+    await bulk("trash");
+    await bulk("delete");
     assert.equal((await clips()).length, 2);
-    assert.equal((await call(`/api/clips/${list[0].id}/chunks/0`)).status, 404);
+    assert.equal((await call(`/api/clips/${id}/chunks/0`)).status, 404);
   });
 
   await step("turning the camera off stops everything, and it comes back on", async () => {

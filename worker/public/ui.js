@@ -1,4 +1,4 @@
-export const VERSION = "1.5.0";
+export const VERSION = "1.6.0";
 
 export const $ = (id) => document.getElementById(id);
 
@@ -39,6 +39,7 @@ const PATHS = {
   star: "M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7 9.6 9z",
   close: "M6 6l12 12M18 6L6 18", play: "M8 5l11 7-11 7z", pause: "M8 5h2.5v14H8zM13.5 5H16v14h-2.5z",
   prev: "M18 6l-8 6 8 6zM6 6v12", next: "M6 6l8 6-8 6zM18 6v12",
+  check: "M5 12.5l4.5 4.5L19 7.5", restore: "M4 5v5h5M4.6 10a7.8 7.8 0 1 1-.2 4",
   save: "M12 4v11M7.5 11L12 15.5 16.5 11M5 20h14", trash: "M5 7h14M9 7V4.5h6V7M7 7l1 13h8l1-13",
 };
 export function icon(name) {

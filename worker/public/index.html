@@ -94,10 +94,22 @@
         </div>
         <div class="list-head">
           <div><h2 id="day-title"></h2><p id="day-sum" class="quiet"></p></div>
-          <button id="only-starred" class="chip" data-icon="star" aria-pressed="false">Starred</button>
+          <div class="chips">
+            <button id="only-starred" class="chip" data-icon="star" aria-pressed="false">Starred</button>
+            <button id="show-trash" class="chip" data-icon="trash" aria-pressed="false">Trash</button>
+            <button id="select" class="chip" data-icon="check" aria-pressed="false">Select</button>
+          </div>
         </div>
         <ul id="clips" class="clips"></ul>
         <p id="no-clips" class="empty glass"></p>
+        <div id="actions" class="actions glass" role="toolbar" aria-label="Selected recordings" hidden>
+          <span id="picked" role="status"></span>
+          <button id="pick-all" class="plain">All</button>
+          <button id="bulk-star" class="plain" data-icon="star">Star</button>
+          <button id="bulk-save" class="plain" data-icon="save">Download</button>
+          <button id="bulk-restore" class="plain" data-icon="restore">Restore</button>
+          <button id="bulk-delete" class="plain" data-icon="trash">Delete</button>
+        </div>
       </section>
 
       <section id="guide" class="page reading" aria-label="Guide" hidden></section>

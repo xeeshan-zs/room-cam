@@ -13,7 +13,8 @@ The glass picks up soft colours from the live picture. Choose a light or dark th
 - **Guarding** off, on, or on a schedule, with 30 seconds to leave the room
 - **Motion recordings** that include the two seconds before the movement
 - **Telegram alerts** with a photo, plus a warning if the camera goes offline while guarding
-- **Recordings** on a day timeline, with fast playback, stars, and MP4 export
+- **Recordings** on a day timeline, with fast playback, stars, and MP4 downloads
+- **Trash** that keeps deleted recordings for 7 days, and select several to act on at once
 - **Areas to ignore**, such as a fan or a curtain
 - **Guide** built into the app
 - **Installable** on Android, iPhone and desktop

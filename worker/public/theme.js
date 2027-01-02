@@ -4,7 +4,7 @@
   const root = document.documentElement;
   const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
   const write = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
-  const COLORS = { light: "#d5e2e8", dark: "#0e1730" };
+  const COLORS = { light: "#d5e2e8", dark: "#17181b" };
   let choice = ["light", "dark", "auto"].includes(read("theme")) ? read("theme") : "auto";
   let guarding = read("guarding") === "1";
 

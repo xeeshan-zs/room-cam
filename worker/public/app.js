@@ -2,10 +2,13 @@ import { $, h, icon, api, ask, attempt, ago, clock, dayStart, length, longDay, s
 import { Live } from "./live.js";
 import { Player } from "./player.js";
 import { buildAbout, buildGuide } from "./pages.js";
+import { download, loadFrames, makeVideo } from "./video.js";
 
-const DAY = 86400000;
+const DAY = 86400000, TRASH_DAYS = 7;
 let waitingSince = Date.now(), state = null, clips = [], day = dayStart(Date.now()), installEvent = null, wakeLock = null;
 const live = new Live(), player = new Player();
+let view = "clips", selecting = false, busy = false, shown = [];
+const picked = new Set();
 
 for (const el of document.querySelectorAll("[data-icon]")) el.prepend(icon(el.dataset.icon));
 document.addEventListener("click", (e) => {        // show or hide a password
@@ -84,7 +87,7 @@ function route() {
   }
   live.show(page === "live");
   if (page === "settings") buildSettings();
-  if (page === "recordings") renderRecordings();
+  if (page === "recordings") renderRecordings(); else stopSelecting();
   scrollTo(0, 0);
 }
 addEventListener("hashchange", () => {
@@ -131,7 +134,7 @@ function renderStage() {
   if (fresh || off || !state.online || $("live").hidden) waitingSince = Date.now();
   if ($("stage-note").textContent !== note) $("stage-note").textContent = note;
   $("stage-cover").hidden = !note;
-  $("stage-cover").style.background = off ? "#0c1320" : "";
+  $("stage-cover").style.background = off ? "#121315" : "";
   $("power-on").hidden = !off;
   $("photo").disabled = off || !live.last;
   $("record").disabled = off || (!state.online && !state.manual);
@@ -250,7 +253,8 @@ function strip(el, from, list) {
   };
 }
 
-const onDay = (from) => clips.filter((c) => c.started >= from && c.started < from + DAY);
+const kept = () => clips.filter((c) => !c.deleted);
+const onDay = (from) => kept().filter((c) => c.started >= from && c.started < from + DAY);
 const count = (n) => `${n} recording${n === 1 ? "" : "s"}`;
 
 function renderToday() {
@@ -271,7 +275,7 @@ player.addEventListener("changed", loadClips);
 function renderRecordings() {
   if ($("recordings").hidden) return;
   const today = dayStart(Date.now());
-  const oldest = clips.length ? dayStart(clips.at(-1).started) : today;
+  const oldest = kept().length ? dayStart(kept().at(-1).started) : today;
   const first = Math.min(oldest, today - 6 * DAY);
   const days = [];
   for (let t = today; t >= first; t = dayStart(t - DAY / 2)) days.unshift(t);
@@ -280,31 +284,129 @@ function renderRecordings() {
   const scroll = $("days").scrollLeft;
   $("days").replaceChildren(...days.map((d, i) => h("button", {
     role: "radio", "aria-checked": String(d === day), "aria-label": `${longDay(d)}, ${count(onDay(d).length)}`,
-    onclick: () => { day = d; renderRecordings(); },
+    onclick: () => { day = d; picked.clear(); renderRecordings(); },
   }, h("span", { class: "bar" }, h("i", { style: `height:${totals[i] ? Math.max(8, (totals[i] / most) * 100) : 0}%` })),
     new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(d), h("b", {}, String(new Date(d).getDate())))));
   $("days").scrollLeft = scroll || $("days").scrollWidth;
 
+  const trash = view === "trash";
   const all = onDay(day), starred = $("only-starred").getAttribute("aria-pressed") === "true";
-  const list = starred ? all.filter((c) => c.starred) : all;
-  strip($("day-strip"), day, list);
-  $("day-title").textContent = day === today ? "Today" : longDay(day);
-  $("day-sum").textContent = list.length ? `${count(list.length)}, ${length(list.reduce((n, c) => n + c.duration, 0))} in total` : "";
-  $("no-clips").textContent = list.length ? "" : starred ? "No starred recordings on this day." : day === today && !state.armed
+  const list = trash ? clips.filter((c) => c.deleted).sort((a, b) => b.deleted - a.deleted) : starred ? all.filter((c) => c.starred) : all;
+  shown = list;
+  for (const id of picked) if (!list.some((c) => c.id === id)) picked.delete(id);
+  document.querySelector(".timeline").hidden = trash;
+  $("only-starred").hidden = $("select").hidden = trash;
+  $("show-trash").setAttribute("aria-pressed", String(trash));
+  $("select").setAttribute("aria-pressed", String(selecting));
+  if (!trash) strip($("day-strip"), day, list);
+  $("day-title").textContent = trash ? "Trash" : day === today ? "Today" : longDay(day);
+  $("day-sum").textContent = trash ? `Deleted for good after ${TRASH_DAYS} days, or sooner if storage fills up.`
+    : list.length ? `${count(list.length)}, ${length(list.reduce((n, c) => n + c.duration, 0))} in total` : "";
+  $("no-clips").textContent = list.length ? "" : trash ? "The trash is empty." : starred ? "No starred recordings on this day." : day === today && !state.armed
     ? "Nothing today. Turn guarding on and movement will be saved here." : "Nothing moved while the camera was guarding.";
-  $("clips").replaceChildren(...list.map((c) => h("li", {},
-    h("button", { class: "open", onclick: () => openClip(c, list) },
-      h("img", { src: `/api/clips/${c.id}/thumb`, alt: "", loading: "lazy", width: 112, height: 84 }),
-      h("span", {}, h("b", {}, clock(c.started)), h("span", { class: "quiet" }, `${c.kind === "manual" ? "Recorded by you, " : ""}${length(c.duration)}`))),
-    h("button", { class: "star", icon: "star", "aria-label": "Keep this recording", "aria-pressed": String(!!c.starred), onclick: attempt(async () => {
+  $("clips").replaceChildren(...list.map(clipRow));
+  renderActions();
+}
+
+const leftInTrash = (c) => Math.max(1, Math.ceil((c.deleted + TRASH_DAYS * DAY - Date.now()) / DAY));
+
+function clipRow(c) {
+  const note = view === "trash" ? `${longDay(c.started)}, ${leftInTrash(c)} day${leftInTrash(c) === 1 ? "" : "s"} left`
+    : `${c.kind === "manual" ? "Recorded by you, " : ""}${length(c.duration)}`;
+  const main = h("button", { class: "open", onclick: () => {
+    if (!selecting) return openClip(c, shown);
+    if (!picked.delete(c.id)) picked.add(c.id);
+    main.setAttribute("aria-pressed", String(picked.has(c.id)));
+    renderActions();
+  } },
+    h("img", { src: `/api/clips/${c.id}/thumb`, alt: "", loading: "lazy", width: 112, height: 84 }),
+    h("span", {}, h("b", {}, clock(c.started)), h("span", { class: "quiet" }, note)));
+  if (selecting) main.setAttribute("aria-pressed", String(picked.has(c.id)));
+  return h("li", {}, main, selecting ? h("span", { class: "tick", icon: "check" })
+    : h("button", { class: "star", icon: "star", "aria-label": "Keep this recording", "aria-pressed": String(!!c.starred), onclick: attempt(async () => {
       await api(`/api/clips/${c.id}`, "PATCH", { starred: !c.starred });
       toast(c.starred ? "Star removed" : "Starred. It won't be deleted automatically.");
       loadClips();
-    }) }))));
+    }) }));
 }
+
+// ---------- doing something to several at once ----------
+const chosen = () => shown.filter((c) => picked.has(c.id));
+
+function renderActions() {
+  const trash = view === "trash", n = picked.size;
+  $("actions").hidden = !selecting;
+  if (busy) return;
+  $("picked").textContent = `${n} selected`;
+  $("pick-all").textContent = n && n === shown.length ? "None" : "All";
+  $("pick-all").disabled = !shown.length;
+  for (const id of ["bulk-star", "bulk-save", "bulk-delete", "bulk-restore"]) $(id).disabled = !n;
+  $("bulk-star").hidden = $("bulk-save").hidden = trash;
+  $("bulk-restore").hidden = !trash;
+  $("bulk-star").lastChild.textContent = n && chosen().every((c) => c.starred) ? "Unstar" : "Star";
+  $("bulk-delete").lastChild.textContent = trash ? "Delete forever" : "Delete";
+}
+
+function stopSelecting() {
+  selecting = view === "trash";          // in the trash, tapping always selects
+  picked.clear();
+}
+
+async function bulk(action, message) {
+  const { done } = await api("/api/clips/bulk", "POST", { action, ids: [...picked] });
+  picked.clear();
+  selecting = view === "trash";
+  await loadClips();
+  toast(message(count(done)));
+}
+
+$("select").addEventListener("click", () => { selecting = !selecting; picked.clear(); renderRecordings(); });
+$("show-trash").addEventListener("click", () => {
+  view = view === "trash" ? "clips" : "trash";
+  stopSelecting();
+  renderRecordings();
+});
+$("pick-all").addEventListener("click", () => {
+  if (picked.size === shown.length) picked.clear(); else for (const c of shown) picked.add(c.id);
+  renderRecordings();
+});
+$("bulk-star").addEventListener("click", attempt(async () => {
+  const on = !chosen().every((c) => c.starred);
+  await bulk(on ? "star" : "unstar", (n) => `${on ? "Starred" : "Star removed from"} ${n}`);
+}));
+$("bulk-delete").addEventListener("click", attempt(async () => {
+  if (view !== "trash") return bulk("trash", (n) => `Moved ${n} to trash`);
+  if (!(await ask("Delete forever?", `${count(picked.size)} will be gone. This can't be undone.`, "Delete forever"))) return;
+  await bulk("delete", (n) => `Deleted ${n}`);
+}));
+$("bulk-restore").addEventListener("click", attempt(() => bulk("restore", (n) => `Restored ${n}`)));
+$("bulk-save").addEventListener("click", attempt(async () => {
+  const list = chosen(), buttons = $("actions").querySelectorAll("button");
+  let saved = 0, problem = "";
+  busy = true;
+  for (const b of buttons) b.disabled = true;
+  // One at a time, so a phone never holds more than one video in memory.
+  for (const [i, c] of list.entries()) {
+    const step = `${i + 1} of ${list.length}`;
+    try {
+      const frames = [];
+      $("picked").textContent = `Loading ${step}`;
+      await loadFrames(c.id, (part) => frames.push(...part));
+      download(await makeVideo(frames, (pct) => ($("picked").textContent = `${step}, ${pct}%`)), c.started);
+      saved++;
+    } catch (e) { problem = e.message; }
+  }
+  busy = false;
+  for (const b of buttons) b.disabled = false;
+  stopSelecting();
+  renderRecordings();
+  toast(problem ? `Downloaded ${saved} of ${list.length}. ${problem}` : `Downloaded ${count(saved)}`);
+}));
+
 $("only-starred").addEventListener("click", (e) => {
   const b = e.currentTarget;
   b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+  picked.clear();
   renderRecordings();
 });
 
